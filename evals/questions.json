@@ -1,0 +1,8 @@
+[
+  {"id": "q001", "dataset": "sales", "category": "aggregation", "question": "What is the total revenue?", "reference_sql": "SELECT ROUND(SUM(amount), 2) AS revenue FROM sales"},
+  {"id": "q002", "dataset": "sales", "category": "aggregation", "question": "How many orders are there?", "reference_sql": "SELECT COUNT(*) AS orders FROM sales"},
+  {"id": "q003", "dataset": "sales", "category": "group", "question": "Revenue by region", "reference_sql": "SELECT region, ROUND(SUM(amount), 2) AS revenue FROM sales GROUP BY region ORDER BY region"},
+  {"id": "q004", "dataset": "sales", "category": "top_n", "question": "Top 2 products by quantity sold", "reference_sql": "SELECT product, SUM(quantity) AS qty FROM sales GROUP BY product ORDER BY qty DESC LIMIT 2"},
+  {"id": "q005", "dataset": "sales", "category": "time", "question": "Revenue by year", "reference_sql": "SELECT DATE_TRUNC('year', order_date) AS order_date, SUM(amount) AS total_amount FROM sales GROUP BY 1 ORDER BY 1"},
+  {"id": "q006", "dataset": "sales", "category": "ratio", "question": "Average order value", "reference_sql": "SELECT ROUND(AVG(amount), 2) AS aov FROM sales"}
+]

@@ -1,0 +1,109 @@
+import asyncio
+import json
+import tempfile
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from pydantic import BaseModel, Field, ValidationError
+from sse_starlette.sse import EventSourceResponse
+
+from .. import __version__
+from ..agent import runs
+from ..agent.graph import run_ask
+from ..agent.interpreter import llm_available
+from ..data import store
+from ..data.ingest import IngestError
+from ..samples import SAMPLES
+from ..spec import DashboardSpec
+
+router = APIRouter()
+
+
+@router.get("/health")
+def health() -> dict[str, object]:
+    return {"status": "ok", "version": __version__, "llm": llm_available()}
+
+
+@router.post("/spec/validate")
+def validate_spec(payload: dict) -> dict[str, bool]:
+    """Validate a dashboard spec; the client uses this for round-trip checks."""
+    try:
+        DashboardSpec.model_validate(payload)
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=e.errors(include_url=False)) from e
+    return {"valid": True}
+
+
+def _summary(ds: store.Dataset) -> dict:
+    return {"id": ds.id, "name": ds.name, "rows": ds.profile.row_count, "columns": len(ds.profile.columns)}
+
+
+@router.post("/datasets", status_code=201)
+async def upload_dataset(file: Annotated[UploadFile, File()]) -> store.Dataset:
+    raw = await file.read()
+    try:
+        return await asyncio.to_thread(store.create_from_upload, raw, file.filename or "data.csv")
+    except IngestError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/datasets/sample/{name}", status_code=201)
+async def load_sample(name: str) -> store.Dataset:
+    fn = SAMPLES.get(name)
+    if fn is None:
+        raise HTTPException(status_code=404, detail="unknown sample")
+
+    def make() -> store.Dataset:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / f"{name}.parquet"
+            fn().write_parquet(p)
+            return store.create_from_parquet(p, name)
+
+    return await asyncio.to_thread(make)
+
+
+@router.get("/datasets")
+def list_datasets() -> list[dict]:
+    return [_summary(d) for d in store.list_all()]
+
+
+@router.get("/datasets/{ds_id}")
+def get_dataset(ds_id: str) -> store.Dataset:
+    ds = store.get(ds_id)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="dataset not found")
+    return ds
+
+
+class AskBody(BaseModel):
+    question: str = Field(min_length=2, max_length=500)
+
+
+@router.post("/datasets/{ds_id}/ask", status_code=202)
+async def ask(ds_id: str, body: AskBody) -> dict[str, str]:
+    ds = store.get(ds_id)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="dataset not found")
+    run = runs.create(ds_id, body.question.strip())
+    asyncio.get_running_loop().run_in_executor(None, run_ask, ds, run)
+    return {"run_id": run.id}
+
+
+@router.get("/runs/{run_id}/events")
+async def run_events(run_id: str, request: Request):
+    run = runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    try:
+        last = int(request.headers.get("last-event-id", "0"))
+    except ValueError:
+        last = 0
+
+    async def gen():
+        async for ev in runs.stream(run, last):
+            if await request.is_disconnected():
+                return
+            yield {"id": str(ev.id), "event": ev.type, "data": json.dumps(ev.data, default=str)}
+
+    return EventSourceResponse(gen())
