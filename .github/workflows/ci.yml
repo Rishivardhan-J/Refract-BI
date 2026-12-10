@@ -23,6 +23,7 @@ jobs:
           uv run --project apps/api python evals/make_datasets.py
           uv run --project apps/api python evals/run.py --system stub
       - name: Eval baseline (keyword interpreter, no LLM)
+        working-directory: .
         run: |
           cd evals && uv run --project ../apps/api python run.py --system systems:rules --min-accuracy 0.8
 
