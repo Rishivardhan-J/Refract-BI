@@ -28,9 +28,16 @@ export function applyEvent(t: Turn, e: RunEvent): Partial<Turn> {
   }
 }
 
+export type Tab = "ask" | "clean" | "dashboards";
+
 interface State {
   dataset: Dataset | null;
   turns: Turn[];
+  tab: Tab;
+  dashId: string | null; // the dashboard open in the Dashboards tab
+  setTab: (t: Tab) => void;
+  openDashboard: (id: string) => void;
+  setDashId: (id: string | null) => void;
   setDataset: (d: Dataset | null) => void;
   /** Same dataset, new version (clean/undo/refresh): keep the conversation. */
   updateDataset: (d: Dataset) => void;
@@ -41,7 +48,12 @@ interface State {
 export const useApp = create<State>((set) => ({
   dataset: null,
   turns: [],
-  setDataset: (dataset) => set({ dataset, turns: [] }),
+  tab: "ask",
+  dashId: null,
+  setTab: (tab) => set({ tab }),
+  openDashboard: (dashId) => set({ dashId, tab: "dashboards" }),
+  setDashId: (dashId) => set({ dashId }),
+  setDataset: (dataset) => set((s) => (s.dataset?.id === dataset?.id ? { dataset } : { dataset, turns: [], dashId: null })),
   updateDataset: (dataset) => set({ dataset }),
   addTurn: (t) => set((s) => ({ turns: [t, ...s.turns] })),
   patchTurn: (id, p) =>

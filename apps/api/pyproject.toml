@@ -16,6 +16,10 @@ dependencies = [
   "python-multipart>=0.0.12",
   "fastexcel>=0.12",
   "google-genai>=1.0",
+  "sqlalchemy>=2.0",
+  "alembic>=1.13",
+  "psycopg[binary]>=3.2",
+  "pyjwt[crypto]>=2.9",
 ]
 
 [dependency-groups]
@@ -30,6 +34,7 @@ packages = ["src/refract"]
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["src/refract/db/migrations"]
 target-version = "py312"
 
 [tool.ruff.lint]
@@ -38,3 +43,6 @@ ignore = ["BLE001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.File", "fastapi.Query"]

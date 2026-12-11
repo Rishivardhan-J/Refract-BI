@@ -40,3 +40,7 @@
 html, body, #root { height: 100%; }
 body { background: var(--bg); color: var(--text); font-family: ui-sans-serif, system-ui, sans-serif; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* vega-embed wraps charts in an inline-block; "container" sizing then measures the wrong box and clips the right edge. */
+.vega-embed { display: block; width: 100%; }
+.vega-embed canvas, .vega-embed svg { max-width: 100%; }

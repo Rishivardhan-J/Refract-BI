@@ -1,11 +1,9 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import type { Answer } from "../lib/api";
 import type { Turn } from "../lib/store";
-import { useTheme } from "../lib/theme";
-import { fmt, toVegaLite } from "../lib/vega";
+import { ChartBody, DataTable } from "./ChartBody";
+import { PinMenu } from "./PinMenu";
 import { RefractionView } from "./RefractionView";
-
-const VegaLite = lazy(() => import("react-vega").then((m) => ({ default: m.VegaLite })));
 
 const BADGE = {
   verified: ["Verified", "text-accent"],
@@ -14,33 +12,11 @@ const BADGE = {
 } as const;
 
 function Body({ a }: { a: Answer }) {
-  useTheme((s) => s.theme); // re-render (and re-theme the chart) when the theme flips
-  if (a.chart.mark === "kpi" && a.rows[0]) {
-    return <p className="py-4 text-4xl font-semibold text-accent">{fmt(a.rows[0][a.columns.indexOf(a.chart.y ?? a.columns[0])])}</p>;
-  }
-  const spec = toVegaLite(a);
-  if (spec) return <div className="w-full min-h-[260px]"><Suspense fallback={<p className="text-sm text-muted">Loading chart…</p>}><VegaLite spec={spec as never} actions={false} style={{ width: "100%" }} /></Suspense></div>;
-  return <DataTable a={a} />;
+  return <ChartBody data={a} kpiClass="py-4 text-4xl" />;
 }
 
-function DataTable({ a }: { a: Answer }) {
-  return (
-    <div className="max-h-72 overflow-auto">
-      <table className="w-full text-left text-sm">
-        <thead className="sticky top-0 bg-surface text-muted">
-          <tr>{a.columns.map((c) => <th key={c} className="py-1 pr-3">{c}</th>)}</tr>
-        </thead>
-        <tbody>
-          {a.rows.map((r, i) => (
-            <tr key={i} className="border-t border-border">{r.map((v, j) => <td key={j} className="py-1 pr-3">{fmt(v)}</td>)}</tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-export function AnswerCard({ turn, onChoose }: { turn: Turn; onChoose: (i: number) => void }) {
+/** `pinTo`: undefined = offer the pin menu, a dashboard id = pin straight to it, null = no pinning. */
+export function AnswerCard({ turn, onChoose, pinTo }: { turn: Turn; onChoose: (i: number) => void; pinTo?: string | null }) {
   const [showSql, setShowSql] = useState(false);
   const [showData, setShowData] = useState(false);
   const a = turn.answer;
@@ -67,6 +43,7 @@ export function AnswerCard({ turn, onChoose }: { turn: Turn; onChoose: (i: numbe
             <h4 className="font-semibold">{a.title}</h4>
             <div className="flex items-center gap-2">
               {a.custom_sql && <span className="rounded border border-border px-1.5 text-xs text-muted">Custom SQL</span>}
+              {pinTo !== null && <PinMenu answer={a} fixedDashboard={pinTo ?? undefined} />}
               <span className={`text-xs ${BADGE[a.verification.status][1]}`} title={a.verification.reason}>
                 {BADGE[a.verification.status][0]}
               </span>
@@ -102,7 +79,7 @@ export function AnswerCard({ turn, onChoose }: { turn: Turn; onChoose: (i: numbe
             {!!a.repairs && <span>{a.repairs} auto-fix{a.repairs > 1 ? "es" : ""}</span>}
           </div>
           {showSql && <pre className="mt-2 overflow-auto rounded-md bg-surface-2 p-3 text-xs"><code>{a.sql}</code></pre>}
-          {showData && a.chart.mark !== "table" && <div className="mt-2"><DataTable a={a} /></div>}
+          {showData && a.chart.mark !== "table" && <div className="mt-2"><DataTable columns={a.columns} rows={a.rows} /></div>}
         </>
       )}
     </article>

@@ -39,7 +39,7 @@ def propose(system: str, path: Path, name: str) -> list[dict]:
         return [{"op": s.op, "kind": s.kind, "safe": s.safe} for s in detect(path, profile_parquet(path)).suggestions]
     if not llm_available():
         raise RuntimeError("--system pipeline needs GEMINI_API_KEY (refusing to silently score the rules)")
-    ds = store.create_from_parquet(path, name)
+    ds = store.create_from_parquet("ws_eval", path, name)
     plan = plan_cleaning(ds)
     if plan.source == "rules":
         raise RuntimeError(f"LLM path fell back to rules: {plan.notes}")
@@ -126,6 +126,10 @@ def main() -> int:
     args = ap.parse_args()
     with tempfile.TemporaryDirectory() as td:
         settings.data_dir = str(Path(td) / "data")
+        settings.database_url = f"sqlite:///{td}/eval.db"
+        from refract.db import migrate
+
+        migrate.upgrade()
         rows = [score_variant(v, args.system, Path(td)) for v in variants()]
     tot = lambda k: sum(r[k] for r in rows)  # noqa: E731
     summary = {

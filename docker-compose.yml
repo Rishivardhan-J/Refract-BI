@@ -5,7 +5,7 @@ services:
       POSTGRES_USER: refract
       POSTGRES_PASSWORD: refract
       POSTGRES_DB: refract
-    ports: ["5432:5432"]
+    ports: ["${REFRACT_PG_PORT:-5432}:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U refract"]
@@ -17,14 +17,26 @@ services:
     environment:
       REFRACT_DATABASE_URL: postgresql://refract:refract@postgres:5432/refract
       REFRACT_CORS_ORIGINS: '["http://localhost:5173"]'
+      REFRACT_DATA_DIR: /data
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Auth: set one of these to require sign-in (see README). Unset = a single local "dev" user.
+      REFRACT_AUTH_JWKS_URL: ${REFRACT_AUTH_JWKS_URL:-}
+      REFRACT_AUTH_JWT_SECRET: ${REFRACT_AUTH_JWT_SECRET:-}
+    volumes: [apidata:/data]
     ports: ["8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
 
   web:
-    build: { context: ., dockerfile: apps/web/Dockerfile }
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-}
     ports: ["5173:80"]
     depends_on: [api]
 
 volumes:
   pgdata:
+  apidata:

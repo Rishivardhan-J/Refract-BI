@@ -61,6 +61,10 @@ class TileSpec(_Strict):
     query: QueryIR
     chart: ChartSpec
     layout: Layout = Field(default_factory=Layout)
+    question: str | None = Field(default=None, max_length=500)  # the question this tile was pinned from
+
+
+FilterValue = str | int | float | list[str | int | float | None] | None
 
 
 class FilterSpec(_Strict):
@@ -68,6 +72,7 @@ class FilterSpec(_Strict):
     field: Ident
     type: Literal["select", "multiselect", "daterange", "range"]
     label: str | None = Field(default=None, max_length=60)
+    default: FilterValue = None  # starting value (daterange: [low, high])
 
 
 class DashboardSpec(_Strict):

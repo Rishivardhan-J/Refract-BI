@@ -29,11 +29,16 @@ from refract.data import store  # noqa: E402
 
 DS = Path(__file__).parent / "datasets"
 settings.data_dir = tempfile.mkdtemp(prefix="refract-eval-")  # isolated: never touches a dev .data dir
+settings.database_url = f"sqlite:///{settings.data_dir}/eval.db"
+from refract.db import migrate  # noqa: E402
+
+migrate.upgrade()
+EVAL_WS = "ws_eval"
 
 
 @lru_cache
 def _dataset(name: str) -> store.Dataset:
-    return store.create_from_parquet(DS / f"{name}.parquet", name)
+    return store.create_from_parquet(EVAL_WS, DS / f"{name}.parquet", name)
 
 
 @contextmanager

@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
@@ -18,17 +18,18 @@ from ..data.clean.ops import OpError
 from ..data.ingest import IngestError
 from ..samples import SAMPLES
 from ..spec import DashboardSpec, QueryIR
+from .auth import Principal, auth_mode, principal
 
 router = APIRouter()
 
 
 @router.get("/health")
 def health() -> dict[str, object]:
-    return {"status": "ok", "version": __version__, "llm": llm_available()}
+    return {"status": "ok", "version": __version__, "llm": llm_available(), "auth": auth_mode()}
 
 
 @router.post("/spec/validate")
-def validate_spec(payload: dict) -> dict[str, bool]:
+def validate_spec(payload: dict, _: Principal = Depends(principal)) -> dict[str, bool]:
     """Validate a dashboard spec; the client uses this for round-trip checks."""
     try:
         DashboardSpec.model_validate(payload)
@@ -42,37 +43,39 @@ def _summary(ds: store.Dataset) -> dict:
 
 
 @router.post("/datasets", status_code=201)
-async def upload_dataset(file: Annotated[UploadFile, File()]) -> store.Dataset:
+async def upload_dataset(file: Annotated[UploadFile, File()], p: Principal = Depends(principal)) -> store.Dataset:
     raw = await file.read()
     try:
-        return await asyncio.to_thread(store.create_from_upload, raw, file.filename or "data.csv")
+        return await asyncio.to_thread(store.create_from_upload, p.workspace_id, raw, file.filename or "data.csv")
     except IngestError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.post("/datasets/sample/{name}", status_code=201)
-async def load_sample(name: str) -> store.Dataset:
+async def load_sample(name: str, p: Principal = Depends(principal)) -> store.Dataset:
     fn = SAMPLES.get(name)
     if fn is None:
         raise HTTPException(status_code=404, detail="unknown sample")
 
+    p_ = p
+
     def make() -> store.Dataset:
         with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / f"{name}.parquet"
-            fn().write_parquet(p)
-            return store.create_from_parquet(p, name)
+            path = Path(td) / f"{name}.parquet"
+            fn().write_parquet(path)
+            return store.create_from_parquet(p_.workspace_id, path, name)
 
     return await asyncio.to_thread(make)
 
 
 @router.get("/datasets")
-def list_datasets() -> list[dict]:
-    return [_summary(d) for d in store.list_all()]
+def list_datasets(p: Principal = Depends(principal)) -> list[dict]:
+    return [_summary(d) for d in store.list_all(p.workspace_id)]
 
 
 @router.get("/datasets/{ds_id}")
-def get_dataset(ds_id: str) -> store.Dataset:
-    ds = store.get(ds_id)
+def get_dataset(ds_id: str, p: Principal = Depends(principal)) -> store.Dataset:
+    ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
     return ds
@@ -93,8 +96,8 @@ def _guard(fn, *a):
 
 
 @router.post("/datasets/{ds_id}/clean/plan")
-async def clean_plan(ds_id: str) -> CleaningPlan:
-    ds = store.get(ds_id)
+async def clean_plan(ds_id: str, p: Principal = Depends(principal)) -> CleaningPlan:
+    ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
     return await asyncio.to_thread(plan_cleaning, ds)
@@ -106,33 +109,33 @@ class ApplyBody(BaseModel):
 
 
 @router.post("/datasets/{ds_id}/clean/apply")
-async def clean_apply(ds_id: str, body: ApplyBody) -> store.Dataset:
-    return await asyncio.to_thread(_guard, store.apply_ops, ds_id, body.ops, body.base_version)
+async def clean_apply(ds_id: str, body: ApplyBody, p: Principal = Depends(principal)) -> store.Dataset:
+    return await asyncio.to_thread(_guard, store.apply_ops, p.workspace_id, ds_id, body.ops, body.base_version)
 
 
 @router.post("/datasets/{ds_id}/undo")
-async def undo_dataset(ds_id: str) -> store.Dataset:
-    return await asyncio.to_thread(_guard, store.undo, ds_id)
+async def undo_dataset(ds_id: str, p: Principal = Depends(principal)) -> store.Dataset:
+    return await asyncio.to_thread(_guard, store.undo, p.workspace_id, ds_id)
 
 
 @router.post("/datasets/{ds_id}/redo")
-async def redo_dataset(ds_id: str) -> store.Dataset:
-    return await asyncio.to_thread(_guard, store.redo, ds_id)
+async def redo_dataset(ds_id: str, p: Principal = Depends(principal)) -> store.Dataset:
+    return await asyncio.to_thread(_guard, store.redo, p.workspace_id, ds_id)
 
 
 @router.get("/datasets/{ds_id}/recipe")
-def get_recipe(ds_id: str) -> store.Recipe:
-    ds = store.get(ds_id)
+def get_recipe(ds_id: str, p: Principal = Depends(principal)) -> store.Recipe:
+    ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
     return store.recipe(ds)
 
 
 @router.post("/datasets/{ds_id}/refresh")
-async def refresh_dataset(ds_id: str, file: Annotated[UploadFile, File()]) -> dict:
+async def refresh_dataset(ds_id: str, file: Annotated[UploadFile, File()], p: Principal = Depends(principal)) -> dict:
     """Replay the recipe on a new export. 409 with the report if the data contract is broken."""
     raw = await file.read()
-    ds, report = await asyncio.to_thread(_guard, store.refresh, ds_id, raw, file.filename or "data.csv")
+    ds, report = await asyncio.to_thread(_guard, store.refresh, p.workspace_id, ds_id, raw, file.filename or "data.csv")
     if ds is None:
         raise HTTPException(status_code=409, detail=report.model_dump())
     return {"dataset": ds.model_dump(), "report": report.model_dump()}
@@ -143,11 +146,11 @@ class AskBody(BaseModel):
 
 
 @router.post("/datasets/{ds_id}/ask", status_code=202)
-async def ask(ds_id: str, body: AskBody) -> dict[str, str]:
-    ds = store.get(ds_id)
+async def ask(ds_id: str, body: AskBody, p: Principal = Depends(principal)) -> dict[str, str]:
+    ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
-    run = runs.create(ds_id, body.question.strip())
+    run = runs.create(p.workspace_id, ds_id, body.question.strip())
     asyncio.get_running_loop().run_in_executor(None, run_ask, ds, run)
     return {"run_id": run.id}
 
@@ -157,9 +160,9 @@ class ChooseBody(BaseModel):
 
 
 @router.post("/runs/{run_id}/choose", status_code=202)
-async def choose_reading(run_id: str, body: ChooseBody) -> dict[str, str]:
+async def choose_reading(run_id: str, body: ChooseBody, p: Principal = Depends(principal)) -> dict[str, str]:
     """The user picked one reading from the refraction view: remember it and answer with it."""
-    run = runs.get(run_id)
+    run = runs.get(p.workspace_id, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     if not run.candidates:
@@ -168,20 +171,20 @@ async def choose_reading(run_id: str, body: ChooseBody) -> dict[str, str]:
         raise HTTPException(status_code=422, detail="no such reading")
     cand = run.candidates[body.index]
     ir = QueryIR.model_validate(cand["ir"])
-    ds = store.remember_choice(run.dataset_id, run.question, ir, cand.get("mark_hint"), run.ambiguous_term)
+    ds = store.remember_choice(p.workspace_id, run.dataset_id, run.question, ir, cand.get("mark_hint"), run.ambiguous_term)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
     seeded = Interpretation(
         ir=ir, mark_hint=cand.get("mark_hint"), confidence=1.0, source="you chose", label=cand["label"],
         assumptions=[f"You chose: {cand['label']}", *cand.get("assumptions", [])])
-    new = runs.create(ds.id, run.question)
+    new = runs.create(p.workspace_id, ds.id, run.question)
     asyncio.get_running_loop().run_in_executor(None, run_ask, ds, new, seeded)
     return {"run_id": new.id}
 
 
 @router.get("/runs/{run_id}/events")
-async def run_events(run_id: str, request: Request):
-    run = runs.get(run_id)
+async def run_events(run_id: str, request: Request, p: Principal = Depends(principal)):
+    run = runs.get(p.workspace_id, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     try:

@@ -1,0 +1,66 @@
+{
+  "boards": {
+    "sales": {
+      "dataset": "sales",
+      "tiles": [
+        {"id": "t1", "metrics": ["total_amount"], "dims": ["region"], "mark": "bar"},
+        {"id": "t2", "metrics": ["total_amount"], "dims": ["order_date"], "mark": "line", "grain": "month"},
+        {"id": "t3", "metrics": ["avg_amount"], "dims": ["product"], "mark": "bar"},
+        {"id": "t4", "metrics": ["total_amount"], "dims": [], "mark": "kpi"}
+      ]
+    },
+    "sales_filtered": {
+      "dataset": "sales",
+      "tiles": [
+        {"id": "t1", "metrics": ["total_amount"], "dims": ["region"], "mark": "bar"},
+        {"id": "t2", "metrics": ["total_amount"], "dims": ["order_date"], "mark": "line", "grain": "month"}
+      ],
+      "filters": [{"id": "f_region", "field": "region", "type": "multiselect", "default": ["West"]}]
+    },
+    "logistics": {
+      "dataset": "logistics",
+      "tiles": [
+        {"id": "t1", "metrics": ["total_cost"], "dims": ["carrier"], "mark": "bar"},
+        {"id": "t2", "metrics": ["total_cost"], "dims": ["ship_date"], "mark": "line", "grain": "month"},
+        {"id": "t3", "metrics": ["row_count"], "dims": ["status"], "mark": "bar"}
+      ]
+    }
+  },
+  "cases": [
+    {"id": "e01", "split": "dev", "board": "sales", "category": "chart_type", "instruction": "make chart 2 a bar", "expect": {"marks": {"2": "bar"}}},
+    {"id": "e02", "split": "dev", "board": "sales", "category": "chart_type", "instruction": "change the third chart to a table", "expect": {"marks": {"3": "table"}}},
+    {"id": "e03", "split": "dev", "board": "sales", "category": "chart_type", "instruction": "turn chart 4 into a bar chart", "expect": {"refuse": true}},
+    {"id": "e04", "split": "dev", "board": "sales", "category": "chart_type", "instruction": "make chart 1 a line", "expect": {"refuse": true}},
+    {"id": "e05", "split": "dev", "board": "sales", "category": "chart_type", "instruction": "show chart 2 as an area chart", "expect": {"marks": {"2": "area"}}},
+    {"id": "e06", "split": "dev", "board": "sales", "category": "remove", "instruction": "remove chart 3", "expect": {"tiles": ["t1", "t2", "t4"]}},
+    {"id": "e07", "split": "dev", "board": "sales", "category": "remove", "instruction": "delete the second chart", "expect": {"tiles": ["t1", "t3", "t4"]}},
+    {"id": "e08", "split": "dev", "board": "sales", "category": "rename", "instruction": "rename chart 1 to Revenue by region", "expect": {"titles": {"1": "Revenue by region"}}},
+    {"id": "e09", "split": "dev", "board": "sales", "category": "rename", "instruction": "rename the dashboard to Q1 review", "expect": {"title": "Q1 review"}},
+    {"id": "e10", "split": "dev", "board": "sales", "category": "filter", "instruction": "only 2025", "expect": {"filters": [{"field": "order_date", "default": ["2025-01-01", "2025-12-31"]}]}},
+    {"id": "e11", "split": "dev", "board": "sales", "category": "filter", "instruction": "just West", "expect": {"filters": [{"field": "region", "default": ["West"]}]}},
+    {"id": "e12", "split": "dev", "board": "sales", "category": "filter", "instruction": "only West and East", "expect": {"filters": [{"field": "region", "default": ["East", "West"]}]}},
+    {"id": "e13", "split": "dev", "board": "sales", "category": "filter", "instruction": "show only the Gizmo product", "expect": {"filters": [{"field": "product", "default": ["Gizmo"]}]}},
+    {"id": "e14", "split": "dev", "board": "sales_filtered", "category": "filter", "instruction": "change the filter to East", "expect": {"filters": [{"field": "region", "default": ["East"]}]}},
+    {"id": "e15", "split": "dev", "board": "sales_filtered", "category": "filter", "instruction": "clear the filters", "expect": {"filters": []}},
+    {"id": "e16", "split": "dev", "board": "sales", "category": "grain", "instruction": "show chart 2 by quarter", "expect": {"grains": {"2": "quarter"}}},
+    {"id": "e17", "split": "dev", "board": "sales", "category": "grain", "instruction": "make the time series yearly", "expect": {"grains": {"2": "year"}}},
+    {"id": "e18", "split": "dev", "board": "sales", "category": "add", "instruction": "add average quantity by product", "expect": {"ask": ["quantity", "product"]}},
+    {"id": "e19", "split": "dev", "board": "sales", "category": "add", "instruction": "add a chart of orders by region", "expect": {"ask": ["region"]}},
+    {"id": "e20", "split": "dev", "board": "sales", "category": "refuse", "instruction": "make it pop", "expect": {"refuse": true}},
+    {"id": "e21", "split": "dev", "board": "sales", "category": "refuse", "instruction": "make chart 9 a line", "expect": {"refuse": true}},
+    {"id": "e22", "split": "dev", "board": "sales", "category": "reference_by_name", "instruction": "make the revenue by region chart a table", "expect": {"marks": {"1": "table"}}},
+
+    {"id": "e23", "split": "test", "board": "logistics", "category": "chart_type", "instruction": "make chart 2 a bar", "expect": {"marks": {"2": "bar"}}},
+    {"id": "e24", "split": "test", "board": "logistics", "category": "chart_type", "instruction": "turn the third chart into a table", "expect": {"marks": {"3": "table"}}},
+    {"id": "e25", "split": "test", "board": "logistics", "category": "chart_type", "instruction": "make chart 1 a line", "expect": {"refuse": true}},
+    {"id": "e26", "split": "test", "board": "logistics", "category": "remove", "instruction": "remove chart 2", "expect": {"tiles": ["t1", "t3"]}},
+    {"id": "e27", "split": "test", "board": "logistics", "category": "rename", "instruction": "rename chart 3 to Shipments by status", "expect": {"titles": {"3": "Shipments by status"}}},
+    {"id": "e28", "split": "test", "board": "logistics", "category": "filter", "instruction": "only 2024", "expect": {"filters": [{"field": "ship_date", "default": ["2024-01-01", "2024-12-31"]}]}},
+    {"id": "e29", "split": "test", "board": "logistics", "category": "filter", "instruction": "just SkyHaul", "expect": {"filters": [{"field": "carrier", "default": ["SkyHaul"]}]}},
+    {"id": "e30", "split": "test", "board": "logistics", "category": "filter", "instruction": "only the Delayed ones", "expect": {"filters": [{"field": "status", "default": ["Delayed"]}]}},
+    {"id": "e31", "split": "test", "board": "logistics", "category": "grain", "instruction": "show chart 2 weekly", "expect": {"grains": {"2": "week"}}},
+    {"id": "e32", "split": "test", "board": "logistics", "category": "add", "instruction": "add average cost by carrier", "expect": {"ask": ["cost", "carrier"]}},
+    {"id": "e33", "split": "test", "board": "logistics", "category": "refuse", "instruction": "predict next month's cost", "expect": {"refuse": true}},
+    {"id": "e34", "split": "test", "board": "logistics", "category": "reference_by_name", "instruction": "turn the cost by carrier chart into a table", "expect": {"marks": {"1": "table"}}}
+  ]
+}

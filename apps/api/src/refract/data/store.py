@@ -1,20 +1,26 @@
-"""File-backed dataset store (P1). Postgres metadata + object storage arrive with auth."""
-import json
+"""Dataset store: metadata in the relational DB (Postgres/SQLite), Parquet behind the `Storage` seam.
+
+Every public function takes the caller's workspace id first and only ever sees that workspace's datasets; a foreign
+id behaves exactly like a missing one. Nothing is edited in place: each change is a new version."""
 import shutil
 import threading
 import uuid
-from datetime import UTC, datetime
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+import sqlalchemy as sa
+from pydantic import BaseModel, Field, model_validator
 
-from ..config import settings
+from ..db import ensure_workspace, session
+from ..db.engine import advisory_lock, now_iso
+from ..db.models import DatasetRow, DatasetVersionRow
 from .clean.ops import OpError, parse_op, read_schema, run_op
 from .compiler import compile_ir
 from .ingest import ingest_bytes, table_name
 from .profile import DatasetProfile, profile_parquet
 from .semantic import SemanticLayer, infer_semantic_layer
+from .storage import dataset_key, storage
 
 
 class StoreError(ValueError):
@@ -65,8 +71,7 @@ class HistoryEntry(BaseModel):
     report: RefreshReport | None = None
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+_now = now_iso
 
 
 class Dataset(BaseModel):
@@ -77,90 +82,130 @@ class Dataset(BaseModel):
     profile: DatasetProfile
     semantic: SemanticLayer
     history: list[HistoryEntry] = []
+    workspace_id: str = Field(default="", exclude=True)  # never serialised to clients
 
     @model_validator(mode="after")
     def _ensure_history(self) -> "Dataset":
-        if not self.history:  # datasets saved before P3
+        if not self.history:
             self.history = [HistoryEntry(version=0, kind="upload", description="Original upload",
                                          row_count=self.profile.row_count, created_at=_now())]
         return self
 
 
-def _root() -> Path:
-    p = Path(settings.data_dir) / "datasets"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
-
-
 def parquet_path(ds_id: str, version: int = 0) -> Path:
-    return _root() / ds_id / f"v{version}.parquet"
+    return storage.path_for(dataset_key(ds_id, version))
 
 
-def create_from_upload(raw: bytes, filename: str) -> Dataset:
+def _dir(ds_id: str) -> Path:
+    return parquet_path(ds_id).parent
+
+
+# ------------------------------ persistence ------------------------------
+def _load(s, row: DatasetRow) -> Dataset:
+    entries = s.scalars(sa.select(DatasetVersionRow.entry).where(DatasetVersionRow.dataset_id == row.id)
+                        .order_by(DatasetVersionRow.version)).all()
+    prof = s.scalar(sa.select(DatasetVersionRow.profile).where(DatasetVersionRow.dataset_id == row.id,
+                                                              DatasetVersionRow.version == row.version))
+    profile = DatasetProfile.model_validate(prof) if prof else profile_parquet(parquet_path(row.id, row.version))
+    return Dataset(id=row.id, name=row.name, table=row.table_name, version=row.version, profile=profile,
+                   semantic=SemanticLayer.model_validate(row.semantic),
+                   history=[HistoryEntry.model_validate(e) for e in entries], workspace_id=row.workspace_id)
+
+
+def get(ws: str, ds_id: str) -> Dataset | None:
+    if not ds_id.isalnum():
+        return None
+    with session() as s:
+        row = s.scalar(sa.select(DatasetRow).where(DatasetRow.id == ds_id, DatasetRow.workspace_id == ws))
+        return _load(s, row) if row else None
+
+
+def list_all(ws: str) -> list[Dataset]:
+    with session() as s:
+        rows = s.scalars(sa.select(DatasetRow).where(DatasetRow.workspace_id == ws)
+                         .order_by(DatasetRow.updated_at.desc(), DatasetRow.created_at.desc())).all()
+        return [_load(s, r) for r in rows]
+
+
+def save(ds: Dataset) -> None:
+    """Upsert the dataset row and sync its version rows with `history` (rows past the head of history are dropped)."""
+    ensure_workspace(ds.workspace_id)
+    with session() as s:
+        row = s.get(DatasetRow, ds.id)
+        if row is not None and row.workspace_id != ds.workspace_id:
+            raise NotFound("dataset not found")
+        if row is None:
+            row = DatasetRow(id=ds.id, workspace_id=ds.workspace_id, created_at=_now())
+            s.add(row)
+        row.name, row.table_name, row.version = ds.name, ds.table, ds.version
+        row.semantic = ds.semantic.model_dump(mode="json")
+        row.updated_at = _now()
+        s.flush()
+        have = {v.version: v for v in s.scalars(sa.select(DatasetVersionRow)
+                                                .where(DatasetVersionRow.dataset_id == ds.id))}
+        for e in ds.history:
+            v = have.get(e.version)
+            if v is None:
+                v = DatasetVersionRow(dataset_id=ds.id, version=e.version, parquet_key=dataset_key(ds.id, e.version))
+                s.add(v)
+            v.entry = e.model_dump(mode="json")
+            if e.version == ds.version:
+                v.profile = ds.profile.model_dump(mode="json")
+        for ver, v in have.items():
+            if ver >= len(ds.history):
+                s.delete(v)
+
+
+_SAVE_LOCK = threading.RLock()  # in-process; the advisory lock below covers other processes on Postgres
+
+
+@contextmanager
+def _locked(ds_id: str):
+    with _SAVE_LOCK, advisory_lock(f"dataset:{ds_id}"):
+        yield
+
+
+# ------------------------------ create ------------------------------
+def create_from_upload(ws: str, raw: bytes, filename: str) -> Dataset:
     ds_id = uuid.uuid4().hex[:12]
     out = parquet_path(ds_id)
     try:
         ingest_bytes(raw, filename, out)
-        return _finish(ds_id, filename, out)
+        return _finish(ws, ds_id, filename, out)
     except Exception:
-        for f in out.parent.glob("*"):
-            f.unlink(missing_ok=True)
-        out.parent.rmdir() if out.parent.exists() else None
+        shutil.rmtree(out.parent, ignore_errors=True)
         raise
 
 
-def create_from_parquet(src: Path, name: str) -> Dataset:
-    import shutil
-
+def create_from_parquet(ws: str, src: Path, name: str) -> Dataset:
     ds_id = uuid.uuid4().hex[:12]
     out = parquet_path(ds_id)
     out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(src, out)
-    return _finish(ds_id, name, out)
+    try:
+        shutil.copy(src, out)
+        return _finish(ws, ds_id, name, out)
+    except Exception:
+        shutil.rmtree(out.parent, ignore_errors=True)
+        raise
 
 
-def _finish(ds_id: str, filename: str, out: Path) -> Dataset:
+def _finish(ws: str, ds_id: str, filename: str, out: Path) -> Dataset:
     prof = profile_parquet(out)
     tbl = table_name(filename)
     schema = read_schema(out)
     ds = Dataset(id=ds_id, name=filename, table=tbl, profile=prof,
-                 semantic=infer_semantic_layer(tbl, prof),
+                 semantic=infer_semantic_layer(tbl, prof), workspace_id=ws,
                  history=[HistoryEntry(version=0, kind="upload", description=f"Uploaded {filename}",
                                        row_count=prof.row_count, created_at=_now(), raw_schema=schema,
                                        raw_rows=prof.row_count, filename=filename)])
-    (out.parent / "meta.json").write_text(ds.model_dump_json(indent=2))
+    save(ds)
     return ds
 
 
-def get(ds_id: str) -> Dataset | None:
-    if not ds_id.isalnum():
-        return None
-    f = _root() / ds_id / "meta.json"
-    return Dataset.model_validate_json(f.read_text()) if f.exists() else None
-
-
-def list_all() -> list[Dataset]:
-    out = []
-    for f in sorted(_root().glob("*/meta.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-        out.append(Dataset.model_validate_json(f.read_text()))
-    return out
-
-
-_SAVE_LOCK = threading.RLock()  # guards every read-modify-write of a dataset (single process)
-
-
-def save(ds: Dataset) -> None:
-    f = parquet_path(ds.id).parent / "meta.json"
-    with _SAVE_LOCK:  # write-then-rename so a concurrent reader never sees a half-written file
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(ds.model_dump_json(indent=2))
-        tmp.replace(f)
-
-
-def remember_choice(ds_id: str, question: str, ir, mark_hint: str | None, term: str | None) -> Dataset | None:
-    """Re-read, record the user's refraction choice in the semantic layer, and persist (atomic per process)."""
-    with _SAVE_LOCK:
-        ds = get(ds_id)
+def remember_choice(ws: str, ds_id: str, question: str, ir, mark_hint: str | None, term: str | None) -> Dataset | None:
+    """Re-read, record the user's refraction choice in the semantic layer, and persist."""
+    with _locked(ds_id):
+        ds = get(ws, ds_id)
         if ds is None:
             return None
         ds.semantic.remember(question, ir, mark_hint, term)
@@ -169,29 +214,20 @@ def remember_choice(ds_id: str, question: str, ir, mark_hint: str | None, term: 
 
 
 # ------------------------------ versions, undo, recipes (P3) ------------------------------
-def _dir(ds_id: str) -> Path:
-    return parquet_path(ds_id).parent
-
-
-def _need(ds_id: str) -> Dataset:
-    ds = get(ds_id)
+def _need(ws: str, ds_id: str) -> Dataset:
+    ds = get(ws, ds_id)
     if ds is None:
         raise NotFound("dataset not found")
     return ds
 
 
-def _profile_file(ds_id: str, v: int) -> Path:
-    return _dir(ds_id) / f"profile_v{v}.json"
-
-
 def _profile_for(ds_id: str, v: int) -> DatasetProfile:
-    f = _profile_file(ds_id, v)
-    try:
-        return DatasetProfile.model_validate_json(f.read_text())
-    except (OSError, ValueError):
-        prof = profile_parquet(parquet_path(ds_id, v))
-        f.write_text(prof.model_dump_json())
-        return prof
+    with session() as s:
+        cached = s.scalar(sa.select(DatasetVersionRow.profile).where(DatasetVersionRow.dataset_id == ds_id,
+                                                                      DatasetVersionRow.version == v))
+    if cached:
+        return DatasetProfile.model_validate(cached)
+    return profile_parquet(parquet_path(ds_id, v))
 
 
 def reinfer(old: SemanticLayer, table: str, profile: DatasetProfile) -> SemanticLayer:
@@ -223,8 +259,7 @@ def _checkout(ds: Dataset, version: int) -> None:
 
 def _drop_redo(ds: Dataset) -> None:
     for e in ds.history[ds.version + 1:]:
-        parquet_path(ds.id, e.version).unlink(missing_ok=True)
-        _profile_file(ds.id, e.version).unlink(missing_ok=True)
+        storage.delete(dataset_key(ds.id, e.version))
     ds.history = ds.history[: ds.version + 1]
 
 
@@ -235,10 +270,10 @@ def _stage(ds_id: str) -> Path:
     return st
 
 
-def apply_ops(ds_id: str, ops: list[dict], base_version: int) -> Dataset:
+def apply_ops(ws: str, ds_id: str, ops: list[dict], base_version: int) -> Dataset:
     """Apply approved ops in order; each becomes a version. All-or-nothing; stale `base_version` is refused."""
-    with _SAVE_LOCK:
-        ds = _need(ds_id)
+    with _locked(ds_id):
+        ds = _need(ws, ds_id)
         if ds.version != base_version:
             raise VersionConflict(f"dataset is at v{ds.version}, not v{base_version}: reload and review again")
         if not ops:
@@ -269,9 +304,9 @@ def apply_ops(ds_id: str, ops: list[dict], base_version: int) -> Dataset:
         return ds
 
 
-def undo(ds_id: str) -> Dataset:
-    with _SAVE_LOCK:
-        ds = _need(ds_id)
+def undo(ws: str, ds_id: str) -> Dataset:
+    with _locked(ds_id):
+        ds = _need(ws, ds_id)
         if ds.version == 0:
             raise StoreError("nothing to undo")
         _checkout(ds, ds.version - 1)
@@ -279,9 +314,9 @@ def undo(ds_id: str) -> Dataset:
         return ds
 
 
-def redo(ds_id: str) -> Dataset:
-    with _SAVE_LOCK:
-        ds = _need(ds_id)
+def redo(ws: str, ds_id: str) -> Dataset:
+    with _locked(ds_id):
+        ds = _need(ws, ds_id)
         if ds.version + 1 >= len(ds.history):
             raise StoreError("nothing to redo")
         _checkout(ds, ds.version + 1)
@@ -341,11 +376,11 @@ def check_contract(contract: list[tuple[str, str]], old_rows: int, new: list[tup
     return out
 
 
-def refresh(ds_id: str, raw: bytes, filename: str) -> tuple[Dataset | None, RefreshReport]:
+def refresh(ws: str, ds_id: str, raw: bytes, filename: str) -> tuple[Dataset | None, RefreshReport]:
     """Replay the dataset's recipe on a new export of the same report. Refuses (changing nothing) if the
     data contract is broken or any op can't run; otherwise adds one version with a report of what changed."""
-    with _SAVE_LOCK:
-        ds = _need(ds_id)
+    with _locked(ds_id):
+        ds = _need(ws, ds_id)
         rec = recipe(ds)
         stage = _stage(ds_id)
         try:
@@ -405,7 +440,6 @@ __all__ = [
     "create_from_parquet",
     "create_from_upload",
     "get",
-    "json",
     "list_all",
     "parquet_path",
     "recipe",

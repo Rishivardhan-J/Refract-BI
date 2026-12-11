@@ -1,7 +1,7 @@
 # Refract BI — Roadmap and Status
 
 Reference file for the remaining phases. Strategy and rationale live in `docs/PLAN_v2.md`; the original plan is the PDF
-in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-11 (after P3).
+in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-11 (after P4).
 
 ---
 
@@ -13,12 +13,12 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 | P1 Ask | Done | M1: question → chart end to end; baseline accuracy recorded |
 | P2 Refraction + verification | Done | M2: dev accuracy 97% on the Gemini path (target ≥75%); refraction + verifier demoed in tests/evals |
 | P3 Cleaning recipes | Done | M3: messy CSV → reviewed clean → re-upload refreshes via recipe replay; every change versioned, logged and undoable |
-| P4 Dashboards | **Next** | |
-| P5 Why? + suggestions | Not started | |
+| P4 Dashboards | Done | M4: ask → pin → filter → edit → share works end to end in a real browser (Playwright); durable Postgres storage and JWT auth under it |
+| P5 Why? + suggestions | **Next** | |
 | P6 Hardening | Not started | |
 | P7 Launch | Not started | |
 
-Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 is committed locally (`723733e`); P3 changes are local and uncommitted until you ask for a commit; last CI-green commit is `160898f`.
+Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). **P4 is committed and pushed** (see git log). CI was rewritten (Postgres service, migration check, edit eval, new `e2e` job) and had not run on GitHub when this was written: check the first run.
 
 ### What exists
 - **API** (`apps/api`, FastAPI, Python 3.12, uv): dashboard spec + Query IR (Pydantic), sandboxed DuckDB executor with
@@ -43,18 +43,54 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 is commit
   Routes: `clean/plan`, `clean/apply`, `undo`, `redo`, `recipe`, `refresh`. Web: Ask | Clean tabs, `CleanPanel`
   (approve/reject per step, "approve all safe"), `HistoryPanel` (log, undo/redo, export, refresh report), `messy_sales`
   sample, answers show "data vN".
+- **P4 additions**
+  - *Storage:* `db/` (SQLAlchemy models, Alembic migrations packaged inside `refract/`, applied on API start;
+    `python -m refract.db.migrate up|down`; `alembic check` is clean). Tables: `workspaces`, `datasets`,
+    `dataset_versions` (the history + per-version profile + parquet key), `runs`, `dashboards`, `dashboard_versions`,
+    `share_links`; every tenant table has `workspace_id`, indexed. Dialect-neutral types, so Postgres (prod/CI) and
+    SQLite (zero-setup/tests) share one definition. `data/store.py` keeps its public API but every function takes the
+    workspace id first; `meta.json`/`profile_v*.json` are gone (`db.import_legacy` brings old datasets in). The process
+    lock gained a Postgres advisory lock. Parquet sits behind `data/storage.py` (`Storage` seam; R2 in P7).
+  - *Runs are durable:* persisted on create and on every terminal event; `runs.get` falls back to the DB, so finished
+    runs and pending refraction choices survive a restart; runs left `running` by a dead process are failed on startup.
+  - *Auth:* `api/auth.py`: JWKS (Supabase asymmetric keys), HS256 secret, or dev mode (one local user; warns; refuses
+    `REFRACT_ENV=production`). Every route but `/health` and `/share/*` takes the principal; foreign ids are 404. Web:
+    fetch-based SSE (`lib/sse.ts`, resumes via `Last-Event-ID`, sends the bearer token), lazy Supabase sign-in screen
+    only when the API requires auth and the env vars exist.
+  - *Dashboards:* `spec/patch.py` (typed patch union, pure `apply_patches`, validates only touched tiles so a tile broken
+    by a data change can still be fixed or removed; no op carries SQL); `dashboards/store.py` (head pointer over
+    immutable spec versions, undo/redo, `base_version` 409 guard, redo branch dropped on a new edit);
+    `dashboards/filters.py` (global filters + cross-filter as IR merges; skipped filters produce a note);
+    `dashboards/query.py` (IR → SQL → sandbox → deterministic verifier per tile, LRU cache keyed by dataset + *file
+    fingerprint* + sql hash, one broken tile never fails the dashboard); `dashboards/edit.py` (chat edits: Gemini or
+    keyword rules → flat intents → one deterministic converter to patches); `dashboards/share.py` (256-bit token, only
+    its hash stored, snapshot = copied Parquet + spec + semantic layer, expiry, revoke); `dashboards/changes.py`
+    ("what changed": dataset history since `seen_dataset_version` + per-tile before → after).
+  - *Web:* Dashboards tab (react-grid-layout v2; drag/resize; tile settings panel; chat edit box with Undo and an inline
+    "add a chart" ask; filter bar; click-to-cross-filter; changes banner; share panel; CSV/PNG export; Data toggle as
+    the accessible chart alternative; single-column layout on phones), Pin menu on answers, public `/s/:token` page.
 - **Evals** (`evals/`): outcome-based harness (answer / refraction / abstention) driving the real graph; 40 questions
   over `sales` + `logistics` in 9 categories, split 30 dev / 10 held-out `test`; systems `stub` (oracle), `systems:rules`,
   `systems:pipeline` (strict: errors if the LLM silently falls back).
   Metrics: accuracy, clarification P/R, abstention, injection, verifier precision, latency.
-- **Infra**: Docker compose (Postgres + API + web, Postgres not yet used), GitHub Actions CI (api + web jobs),
-  `run-dev.sh`, spec JSON Schema in `packages/spec` (CI checks drift).
-- **Tests**: 76 API tests (P3 adds ops, detection, planning with a mocked reviewer, versioning/undo, semantic carry-over,
-  refresh success/refusal/warnings, legacy `meta.json`), 13 web tests.
+- **Infra**: Docker compose (Postgres + API + web; API data volume; auth/Supabase vars passed through), GitHub Actions CI
+  (api on Postgres + migration check + evals incl. edit eval, web, e2e), `run-dev.sh` (Postgres via Docker, else SQLite; plain `uvicorn` uses SQLite;
+  `REFRACT_PG_PORT` if 5432 is taken), spec JSON Schema in `packages/spec` (CI checks drift).
+- **Tests**: 128 API tests (run on SQLite by default and on Postgres in CI: `REFRACT_TEST_DATABASE_URL`), 44 web unit tests,
+  2 Playwright tests. P4 added: auth modes and token rejection, cross-tenant isolation on every route (datasets, runs, dashboards,
+  shares), runs surviving a restart (including date-bearing results), migration up/down/up, the patch engine, filter merging,
+  tiles checked against hand-written SQL, injection-as-a-filter-value, undo/redo and 409s, broken-tile degradation, chat edits,
+  share snapshots staying frozen, expiry/revoke, public-slicing limits, the changes diff.
 
 ### Decisions made along the way
 - **LLM provider is Google Gemini** (`google-genai`, `GEMINI_API_KEY`, default model `gemini-3.5-flash-lite` via
   `REFRACT_LLM_MODEL`). Switched from the earlier Anthropic assumption. No key → keyword mode (header shows which).
+- **Auth is pluggable, dev mode by default** (decided with the owner, P4): JWT verification built for Supabase JWKS / HS256;
+  until the owner creates the Supabase project the API serves one local user. Nothing else changes when keys are added.
+- **A share link owns a snapshot** (copied Parquet + spec + semantic layer), not a version number: dataset version numbers
+  are reused after undo + a new edit, so a number can't pin data. Same reason the tile cache keys on the file fingerprint.
+- **Chat edits never emit patches directly.** The model returns flat intents; one deterministic converter builds patches and
+  `apply_patches` validates them. `set_tile_filters` from the plan was folded into `set_query`.
 - **Query IR, not SQL, in tiles.** The LLM emits IR; a deterministic compiler produces SQL. Raw SQL is a future escape hatch only.
 - **No Claude/Anthropic co-author trailers on commits** (user preference; commit as the user only).
 - Branch is `main`. pnpm 12 needs `allowBuilds: esbuild: true` (`apps/web/pnpm-workspace.yaml`) or CI install fails.
@@ -68,6 +104,27 @@ because deterministic checks can't see a silently dropped filter. That is the ju
 keyword mode as much.
 Known eval misses: q032 "How is each carrier performing?" is answered with one multi-metric table instead of
 refracting. Keep it as an honest miss; don't tune to it.
+
+### P4 results (2026-12-11)
+**Chat-edit eval** (`evals/dashboard_edits`, 34 cases over `sales`/`logistics` boards: chart type, remove, rename, filter, grain,
+add-by-question, refusal, reference-by-name; scores the *resulting spec*, and refusals count). Dev split = 22 cases.
+
+| system | dev | notes |
+|---|---|---|
+| rules (keyword) | 21/22 = 95.5% | only miss is reference-by-name ("make the *revenue by region chart* a table"), which keywords can't do |
+| Gemini `gemini-3.5-flash-lite` | **20/20 of the calls that completed were correct**; 2 of 22 hit `429 RESOURCE_EXHAUSTED` (free-tier quota) | p50 ≈ 1.2 s; 0 plans rejected by the patch engine; includes reference-by-name. Not a clean 22: re-run when quota allows |
+
+The held-out `test` split (12 cases) has **not** been run on either system (reserved for the P6 report). Both the cases and the
+rules were written by the same author, so rules at ~95% is a regression gate, not a generalisation claim.
+The strict (`pipeline`) mode earned its keep: it exposed a real bug on first use (the Gemini client was garbage-collected
+mid-request, so every LLM edit would have *silently* fallen back to keywords in the app). Fixed in `dashboards/edit.py`.
+**Regression evals unchanged:** keyword ask baseline dev 25/30 = 83% (verifier precision 0.905), stub passes, cleaning eval
+1.00/1.00/1.00/0.000/10-of-10. The Gemini *ask* pipeline eval was not re-run for P4 (free-tier quota was exhausted by the edit
+eval; the ask graph itself is unchanged apart from run persistence).
+**Browser check:** the full M4 flow (ask → pin to a new dashboard → pin another → filter → clear → chat edit → undo → an edit the
+dashboard can't honour is explained → share → open as an anonymous visitor → revoke → link is dead) passes in Chromium. Screenshots
+were reviewed in light, dark and a 390 px viewport; that review led to icon actions + a verification footer on tiles, fitted charts
+(no clipping), accent-coloured bars, and the phone layout.
 
 ### P3 results (2026-12-11; synthetic, seeded; 10 variants incl. 2 clean controls, 22 injected issues)
 | system | detection recall | precision | fix rate | collateral | rows restored |
@@ -84,17 +141,18 @@ didn't generate: collect a few real exports before trusting these numbers.
 1. ~~Gemini path never run against the real API.~~ Done in P2: the default model `gemini-2.5-flash` had been retired
    (404); now `gemini-3.5-flash-lite`. The eval previously fell back to keywords silently (`.env` not found from
    `evals/`); fixed, and `systems:pipeline` now errors instead. Client retries 429/5xx (4 attempts).
-2. **Auth not built.** Provider undecided (Supabase Auth vs Clerk). Everything is single-tenant/local.
-3. **Storage is files + memory.** Datasets under `REFRACT_DATA_DIR` (`.data/`), runs in an in-memory dict (lost on
-   restart). Postgres is in compose and settings but unused. Needs: metadata tables (Alembic), durable runs, LangGraph
-   Postgres checkpointer, object storage (R2/Supabase), upload expiry/deletion.
+2. **Auth: built, not yet wired to a real project.** JWT verification (JWKS/HS256) and tenancy are done and tested with signed tokens;
+   what's left is **owner setup** (create the Supabase project, set `REFRACT_AUTH_JWKS_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`;
+   see `.env.example`) and a manual sign-in pass against the real provider. The sign-in screen has never talked to real Supabase.
+3. **Storage: mostly done.** Metadata, versions, runs and dashboards are in Postgres/SQLite. Still open: object storage for Parquet (R2, P7),
+   the LangGraph Postgres checkpointer (mid-run resume; P6), upload expiry/deletion, garbage-collecting old versions, `.stage/` dirs after a crash
+   and expired/revoked share snapshots.
 4. Verifier gaps: no join/fan-out check (no joins yet); filter/semantic mismatches are only caught by the LLM judge;
    the judge uses the same model as the interpreter (consider a different/cheaper one, and measure cost per answer).
 5. **Eval set is small**: 40 questions (30 dev / 10 test), 2 datasets; target 250+ with public BIRD/Spider slices.
    Scoring is strict on result-set shape (an extra column fails), which under-reports some correct answers.
 6. **Rule interpreter is naive** (keyword matching; ties between metrics resolve arbitrarily). Only a fallback; don't tune it to the eval.
-7. Refraction choices persist in `meta.json` (file-backed, atomic write); move to Postgres with the rest of debt #3.
-   Runs (and therefore pending refraction choices) are lost on API restart.
+7. ~~Refraction choices / runs lost on restart.~~ Done in P4: choices live in `datasets.semantic`, runs are persisted.
 8. No rate limits, token budgets, PII sample-suppression, or per-workspace scoping yet (all P6, except where noted below).
 9. CI uses Node-20-targeting actions (`checkout@v4`, `setup-uv@v5`, `setup-node@v4`, `pnpm/action-setup@v4`); bump when
    GitHub forces it. GitHub's contributor list may keep showing `claude` for a while (cache; history is clean).
@@ -107,6 +165,13 @@ didn't generate: collect a few real exports before trusting these numbers.
     left alone. No clipping/outlier op on purpose. Dates: formats are a fixed list; day/month ambiguity is flagged, not
     resolved. Refresh keeps the original column names/types only; renamed source columns count as a missing column.
     The "refresh" report is the data P4's "what changed" banner should reuse. Gemini cleaner may add redundant ops.
+12. **P4 limits.** No rate limiting anywhere, including public share endpoints (P6). Tile results are cached in-process (LRU, 256),
+    not shared between API processes. Verification on tiles is deterministic only (no LLM judge); share links copy the data file (disk
+    cost per link). Date-range filters treat a bare end date as end-of-day. Numeric `range` filters aren't supported (the layer only
+    filters on dimensions). One cross-filter at a time, within one dashboard. Chat edits can't add a grouping to an existing chart (use
+    the settings panel) and rules can't resolve a chart by name (Gemini can). Grid drag/resize is pointer-only (settings panel is the
+    keyboard path). `Dashboard` ↔ `dataset` is one-to-one: deleting a dataset isn't built, so nothing cascades yet. The e2e test runs
+    in keyword mode only. The share-link token is in the URL path, so it appears in access logs: treat links like passwords.
 10. DuckDB views read Parquet lazily, so the sandbox uses `allowed_paths` with `enable_external_access=false`; keep that
     invariant when adding datasets/versions (every readable file must be in the allowlist).
 
@@ -115,18 +180,21 @@ didn't generate: collect a few real exports before trusting these numbers.
 ## 2. How to run and check (every phase)
 
 ```bash
-./run-dev.sh                                   # API :8000 + web :5173 (Ctrl-C stops both)
+./run-dev.sh                                   # Postgres (Docker) or SQLite + API :8000 + web :5173 (Ctrl-C stops the servers)
+                                               # port 5432 taken? REFRACT_PG_PORT=5433 ./run-dev.sh
 # or two terminals:
 cd apps/api && uv sync && uv run uvicorn refract.api.app:app --reload --port 8000
 cd apps/web && pnpm install && pnpm dev       # http://localhost:5173
 
 echo 'GEMINI_API_KEY=...' > apps/api/.env      # optional; restart API. Header shows "Gemini on" vs "keyword mode"
 
-cd apps/api && uv run ruff check . && uv run pytest -q
+cd apps/api && uv run ruff check . && uv run pytest -q          # SQLite; add REFRACT_TEST_DATABASE_URL=postgresql://… for Postgres
 cd apps/web && pnpm typecheck && pnpm test
+cd apps/web && pnpm exec playwright install chromium && pnpm e2e   # real browser + real API (keyword mode), own ports 8123/5199
 cd evals && uv run --project ../apps/api python make_datasets.py    # once
 cd evals && uv run --project ../apps/api python run.py --system systems:rules      # keyword baseline
 cd evals && uv run --project ../apps/api python run.py --system systems:pipeline   # Gemini path (needs key)
+uv run --project apps/api python evals/dashboard_edits/run_edits.py --system rules     # chat-edit eval (add --system pipeline for Gemini)
 ```
 Spec changes: edit `apps/api/src/refract/spec/dashboard.py`, then
 `cd apps/api && uv run python -m refract.spec.export_schema` (CI fails on schema drift) and mirror in `apps/web/src/lib/spec.ts`.
@@ -175,7 +243,40 @@ Budget assumption from the plan: ~12–15 h/week, one developer. Each phase ends
 - **Cleaning evals:** synthetic dirty datasets with injected errors; measure detection and fix rates.
 - **Acceptance (M3):** messy CSV → reviewed clean → re-upload refreshes automatically; 100% of changes logged and undoable.
 
-### P4 — Dashboards (~2 weeks)
+### P4 prerequisites (DONE, except owner step 1; kept for reference)
+**Constraint (owner, 2026-12-11): free first, portable always.** Use only free tiers for now; avoid anything that needs a
+card. Develop against local Docker Postgres (free). Use Supabase free tier only for Auth (and optionally the hosted DB for
+the demo): verify tokens via JWKS only and use plain Postgres, so leaving Supabase is a config change. No Supabase-only
+features (Edge Functions, Realtime, Storage). Parquet on local disk until P7 (R2 free tier). Re-check current free-tier
+limits before relying on them (Supabase free projects pause after inactivity; consider Neon free for the always-on demo).
+Production hosting for the API is undecided: compare current free options at P7 and watch cold starts.
+
+**Decisions already made:** auth = **Supabase Auth**; Postgres = the Supabase project's Postgres (same vendor, one bill).
+Hosting in P7 is still Fly.io + Cloudflare R2 + Vercel; Neon is no longer needed if Supabase hosts the database.
+
+1. **Owner setup (needs the user; the assistant cannot do this).** Create a Supabase project. Put these in
+   `apps/api/.env` and the web env, never in chat or git: `REFRACT_DATABASE_URL` (use the *pooler* connection string),
+   `SUPABASE_URL`, `SUPABASE_ANON_KEY` (web), and the JWT verification setting (JWKS URL, or the legacy JWT secret).
+   Enable email/password (and optionally Google) sign-in; set the site URL to `http://localhost:5173`.
+2. **Postgres foundation (assistant can do against local Docker Postgres; compose already has one).** Add Alembic and a
+   first migration. Tables: `workspaces`, `datasets` (replaces `meta.json`), `dataset_versions` (the `history[]` entries:
+   op, row counts, report, `parquet_key`), `semantic_layers` (JSON), `runs`, `dashboards`, `dashboard_versions`,
+   `share_links`. Every row carries `workspace_id`. Keep Parquet on disk behind a small `Storage` interface
+   (local now, R2 in P7); store only the key in Postgres. Replace `data/store.py` internals (keep its public functions;
+   turn the `_SAVE_LOCK` into DB transactions with `SELECT ... FOR UPDATE` on the dataset row). Move runs to the DB so
+   refraction choices survive restarts. Leave the LangGraph Postgres checkpointer for P6.
+3. **Auth wiring.** API: verify the Supabase JWT on every route (FastAPI dependency), derive `workspace_id` from
+   the user, scope every dataset/dashboard query by it, 404 (not 403) on foreign ids. Web: `@supabase/supabase-js`
+   sign-in screen, send `Authorization: Bearer` on every call and on the SSE stream (EventSource can't set headers:
+   use fetch-based streaming or a short-lived run token). Share links are the one unauthenticated read path: signed,
+   read-only, expiring, snapshotting a dataset version.
+4. **Tests.** Cross-tenant isolation tests (user A can never read or modify B's datasets, runs, dashboards, shares), a
+   migration up/down test, and run the existing suite against Postgres in CI (add a `postgres` service to the api job).
+5. **Security notes:** enable row-level security in Supabase as defence in depth even though the API uses a single
+   service connection; never expose the service-role key to the web app; the sandbox invariant (debt #10) still holds
+   because Parquet stays outside the database.
+
+### P4 — Dashboards (DONE; kept for reference)
 **Goal:** Ask → Pin → Refresh.
 - **Pin** answer cards onto a dashboard (`DashboardSpec` already defined; tiles hold IR). Grid layout
   (`react-grid-layout`), drag/resize.
@@ -186,7 +287,7 @@ Budget assumption from the plan: ~12–15 h/week, one developer. Each phase ends
 - **Persistence + sharing:** save dashboards (needs Postgres, see debt #3), signed read-only share links snapshotting
   the data version, PNG/CSV export.
 - **Refresh:** new upload → recipe replay → dashboard refresh with a "what changed" diff banner.
-- **Acceptance (M4):** ask → pin → filter → share flow works end to end; e2e Playwright test.
+- **Acceptance (M4):** ask → pin → filter → share flow works end to end; e2e Playwright test. **Met** (DuckDB-WASM was cut, as the cut line allows; cross-filtering is server-side).
 
 ### P5 — "Why?" + suggestions (~1 week)
 - **Why? button** on a metric: deterministic contribution/driver analysis across dimensions
@@ -230,7 +331,12 @@ edits), (4) share links. **Never cut:** evals, the verifier, the sandbox, refrac
 Out of scope for v1: streaming data, multi-source joins, SSO, row-level security, scheduled emails, mobile app, ECharts, pie charts.
 
 ## 6. Open questions
-- Next phase is P4 (dashboards). It needs persistence, so decide the auth provider and Postgres timing first.
-- Auth provider (Supabase Auth vs Clerk) — needed before P4 persistence/sharing and P6.
+- Next phase is P5 ("Why?" + suggestions + feedback). **Owner action still needed:** create the Supabase project (P4 prerequisites step 1) and do a
+  manual sign-in pass; until then the app runs in dev mode.
+- **Database decision (owner):** develop on the default local SQLite file with the sample/mock datasets until the last phase (P7); switch to Postgres then by setting `REFRACT_DATABASE_URL` (no code change; CI already runs the suite on Postgres). A host Postgres on :5432 with different credentials breaks a Postgres URL, so leave it unset until then.
+- Check the new CI (Postgres service, `alembic check`, e2e job) on GitHub.
+- Re-run the Gemini edit eval to get a clean 22/22 (or the true number) once the free-tier quota resets; then consider whether dashboard-edit
+  and ask interpretation can share the cheaper "fast" model.
+- ~~Auth provider~~ Decided: Supabase Auth.
 - Confirm the Gemini model name/pricing and whether a cheaper "fast" model suffices for routing/judging vs a stronger one for interpretation.
-- Hosting choice confirmation (Fly.io + Neon + R2 + Vercel) and budget.
+- Hosting: with Supabase providing Postgres, confirm Fly.io + R2 + Vercel and the budget (Neon is dropped).

@@ -2,7 +2,7 @@
 
 *One question in. Every view out.* — an AI-native BI tool: upload a CSV, ask in plain language, get verified charts and dashboards.
 
-Status: **P0 Foundations**, **P1 Ask**, **P2 Refraction + verification** and **P3 Cleaning recipes** complete (see `docs/PLAN_v2.md` for the roadmap; v1 plan PDF is the original).
+Status: **P0 Foundations**, **P1 Ask**, **P2 Refraction + verification**, **P3 Cleaning recipes** and **P4 Dashboards** complete (see `docs/PLAN_v2.md` for the roadmap; v1 plan PDF is the original).
 
 ## Layout
 
@@ -13,8 +13,11 @@ apps/api/        FastAPI + DuckDB sandbox + spec models (Python 3.12, uv)
   src/refract/data/      ingest (CSV/Excel→Parquet), profile, semantic layer, IR compiler, chart rules,
                          versioned store (undo/redo, recipes, refresh)
   src/refract/data/clean/ typed cleaning ops + deterministic issue detection
-  src/refract/agent/     LangGraph ask pipeline, interpreters (Gemini / keyword), resumable run streams
-  src/refract/api/       HTTP routes (datasets, ask, SSE run events, health)
+  src/refract/agent/     LangGraph ask pipeline, interpreters (Gemini / keyword), durable resumable run streams
+  src/refract/db/        SQLAlchemy models, Alembic migrations (packaged), engine (Postgres or SQLite)
+  src/refract/dashboards/ dashboard store (versioned specs), tile evaluation, filters, chat edits, share links, diffs
+  src/refract/spec/patch.py  typed spec patches: the only way a dashboard changes
+  src/refract/api/       HTTP routes (datasets, ask, runs, dashboards, public share), JWT auth
 apps/web/        React + TS + Vite + Tailwind v4, graphite/emerald light+dark theme
 packages/spec/   dashboard.schema.json (generated from Pydantic; CI checks drift)
 evals/           Result-set eval harness, sample dataset generator, questions; evals/cleaning/ = cleaning evals
@@ -26,12 +29,15 @@ docker-compose.yml, .github/workflows/ci.yml
 Prerequisites: Python 3.12+ via [uv](https://docs.astral.sh/uv/), Node 22+, pnpm, Docker (optional).
 
 ```bash
-# API
-cd apps/api && uv sync && uv run pytest
-uv run uvicorn refract.api.app:app --reload --port 8000
+# Everything at once (starts Postgres via Docker if available, else a local SQLite file)
+./run-dev.sh                                  # API :8000 + web :5173
+# If something else already uses port 5432:  REFRACT_PG_PORT=5433 ./run-dev.sh
 
-# Web (new terminal) — proxies /api to :8000
-cd apps/web && pnpm install && pnpm dev      # http://localhost:5173
+# ...or by hand
+cd apps/api && uv sync && uv run pytest       # tests run on SQLite; REFRACT_TEST_DATABASE_URL=postgresql://... for Postgres
+uv run uvicorn refract.api.app:app --reload --port 8000   # uses a local SQLite file unless REFRACT_DATABASE_URL is set; migrates on start
+cd apps/web && pnpm install && pnpm dev       # http://localhost:5173, proxies /api to :8000
+cd apps/web && pnpm exec playwright install chromium && pnpm e2e   # browser test: ask -> pin -> filter -> share
 
 # Evals (M0: runs against a stub that answers with reference SQL)
 cd apps/api && uv run python ../../evals/make_datasets.py && uv run python ../../evals/run.py --split all
@@ -95,12 +101,62 @@ rows it touches, real before → after examples, and whether it is **Safe** (los
 `--system pipeline` for the Gemini-reviewed plan). Seeded dirty variants of the sample data are scored for detection
 recall/precision, fix rate and collateral changes. Results are in `docs/ROADMAP.md`.
 
-## Known limits (P3)
+## Dashboards (P4)
 
-Datasets, versions and runs are file/memory backed (Postgres + checkpointing land with auth); no auth yet; no
-dashboards or multi-turn refinement yet. Answers take ~6 s (p50) with Gemini because verification adds an LLM call.
-A dataset mutation holds one process-wide lock, so this is single-process only.
+**Ask → Pin → Refresh.** Press **Pin** on an answer to put it on a dashboard (or start a new one). A tile stores the
+answer's *query IR*, not SQL, so it stays refreshable and can be re-filtered; answers built from custom SQL can't be pinned.
 
-## Next (P4)
+- **Edit three ways, one undo history.** Drag/resize the grid; click *Edit* on a tile for the settings panel (title,
+  chart type, measures, grouping, date grain); or type to the dashboard: *"make chart 2 a line"*, *"only 2025"*,
+  *"only West"*, *"remove chart 3"*, *"rename chart 1 to …"*, *"show chart 2 by quarter"*, *"add average amount by
+  region"* (that last one runs a normal ask, with refraction and verification, and offers to add the answer). All of
+  these become typed **spec patches**; there is no patch that carries SQL, and a patch that wouldn't compile is refused
+  with the reason. *Undo/Redo* move through every version.
+- **Filters.** Add global filters (categorical or date range); they merge into each tile's query as IR filters and
+  apply on top of a tile's own filters. Tiles that lack the field say so instead of silently ignoring it. *Save as
+  default* makes the current values the starting point. **Cross-filtering:** click a bar to filter the other charts
+  (the clicked chart keeps all its bars); click it again to clear.
+- **Trust.** Every tile re-runs the deterministic verifier (reconciliation, bounds, truncation) and shows its badge, row
+  count and, when relevant, why a filter was skipped. A tile broken by a data change shows its own error; it never takes
+  the dashboard down and can be fixed or removed. Charts have a *Data* toggle (a table alternative) and CSV/PNG export.
+- **What changed.** When the data behind a dashboard moves (a refresh from the Clean tab, cleaning, undo), a banner
+  shows the dataset history since you last looked, the refresh report's warnings, and each chart's before → after.
+  *Got it* acknowledges it.
+- **Share links.** *Share* creates a read-only link (1–90 days) to a **frozen snapshot**: a copy of the data and the
+  dashboard as they are now, so later edits, cleaning or undo never change what the link shows. Viewers need no account,
+  can use the dashboard's own filters and click-to-filter, but can't slice by columns the dashboard doesn't show. Only a
+  hash of the token is stored; the link is shown once. Links expire and can be revoked.
 
-Dashboards: pin answers, filters, chat edits, sharing, refresh with a "what changed" banner.
+**Chat-edit evals:** `uv run --project apps/api python evals/dashboard_edits/run_edits.py --system rules|pipeline`
+scores the *resulting spec* (and whether impossible requests are refused). Results are in `docs/ROADMAP.md`.
+
+## Accounts and data (P4 prerequisites)
+
+Metadata lives in **Postgres** (SQLAlchemy + Alembic; migrations run on API start, `uv run python -m refract.db.migrate up|down`
+by hand). Parquet stays on local disk behind a small `Storage` seam (object storage is P7); only keys are in the database.
+SQLite works for zero-setup local runs and tests. To bring in datasets from before this version:
+`uv run python -m refract.db.import_legacy`.
+
+**Auth is pluggable and verified offline** (standard JWT bearer tokens, so leaving Supabase is configuration):
+
+| Mode | Turn it on with | Behaviour |
+|---|---|---|
+| dev (default) | nothing | one local user; the API logs a warning; refuses to start if `REFRACT_ENV=production` |
+| JWKS | `REFRACT_AUTH_JWKS_URL` | Supabase asymmetric signing keys (RS256/ES256/EdDSA) |
+| secret | `REFRACT_AUTH_JWT_SECRET` | HS256 shared secret (Supabase legacy secret) |
+
+Every dataset, run, dashboard and share link belongs to a workspace derived from the token's `sub`; another user's id
+behaves exactly like a missing one (404, never 403). For the web sign-in screen set `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY` (the *anon* key only). See `.env.example`. On a Supabase database you can also apply
+`apps/api/src/refract/db/supabase_rls.sql` (deny-all row-level security as defence in depth).
+
+## Known limits (P4)
+
+Single API process for dataset mutations on SQLite (Postgres adds a cross-process lock). No rate limits yet, including on
+public share links (P6). Dragging tiles is mouse/touch only; the tile settings panel is the keyboard path. Share links copy
+the data file, and expired links' files are not yet garbage-collected. Numeric range filters and multi-dashboard
+cross-filters aren't built. Answers take ~6 s (p50) with Gemini because verification adds an LLM call.
+
+## Next (P5)
+
+"Why?" driver analysis, smarter suggested questions, 👍/👎 feedback feeding the evals.

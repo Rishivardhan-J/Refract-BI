@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from refract.agent import cleaner
 from refract.agent.cleaner import plan_cleaning
 from refract.api.app import app
+from refract.api.auth import DEV_WORKSPACE as DEV_WS
 from refract.config import settings
 from refract.data import store
 from refract.data.clean.detect import category_mapping, detect
@@ -174,7 +175,7 @@ def _ds():
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "m.parquet"
         messy_sales().write_parquet(p)
-        return store.create_from_parquet(p, "messy_sales")
+        return store.create_from_parquet(DEV_WS, p, "messy_sales")
 
 
 def test_plan_has_previews_and_safe_flags():
@@ -266,7 +267,7 @@ def test_apply_undo_redo_and_log():
     r = c.post(f"/api/datasets/{ds['id']}/clean/apply",
                json={"base_version": 1, "ops": [{"op": "drop_column", "column": "product"}]})
     assert r.status_code == 200 and r.json()["version"] == 2 and len(r.json()["history"]) == 3
-    assert not tail.exists() or store.get(ds["id"]).version == 2
+    assert not tail.exists() or store.get(DEV_WS, ds["id"]).version == 2
 
 
 def test_stale_base_version_and_bad_ops_are_refused_without_changes():
@@ -283,16 +284,21 @@ def test_stale_base_version_and_bad_ops_are_refused_without_changes():
                   json={"base_version": 0, "ops": [{"op": "sql", "q": "x"}]}).status_code == 422
 
 
-def test_old_datasets_without_history_still_load():
+def test_legacy_file_datasets_import_into_the_database(tmp_path):
+    from refract.db.import_legacy import import_all
+
+    legacy = tmp_path / "legacy" / "abc123def456"
+    legacy.mkdir(parents=True)
     c = TestClient(app)
-    ds = c.post("/api/datasets/sample/sales").json()
-    f = store.parquet_path(ds["id"]).parent / "meta.json"
-    d = json.loads(f.read_text())
-    d.pop("history")
-    f.write_text(json.dumps(d))
-    got = c.get(f"/api/datasets/{ds['id']}").json()
-    assert got["history"][0]["kind"] == "upload" and got["version"] == 0
-    assert c.get(f"/api/datasets/{ds['id']}/recipe").json()["contract"]
+    made = c.post("/api/datasets/sample/sales").json()
+    d = store.get(DEV_WS, made["id"]).model_dump(mode="json")
+    d.pop("history")  # datasets saved before P3 had no history
+    (legacy / "meta.json").write_text(json.dumps(d | {"id": "abc123def456"}))
+    assert import_all("ws_other", tmp_path / "legacy") == 1
+    assert import_all("ws_other", tmp_path / "legacy") == 0  # idempotent
+    got = store.get("ws_other", "abc123def456")
+    assert got.history[0].kind == "upload" and got.version == 0
+    assert store.get(DEV_WS, "abc123def456") is None  # belongs to the workspace it was imported into
 
 
 def test_semantic_state_survives_cleaning():

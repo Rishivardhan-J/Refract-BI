@@ -33,12 +33,14 @@ export const LayoutSchema = z.object({
 
 export const TileSpecSchema = z.object({
   id: Ident, query: QueryIRSchema, chart: ChartSpecSchema, layout: LayoutSchema.default({}),
+  question: z.string().max(500).nullish(),
 }).strict();
 
 export const FilterSpecSchema = z.object({
   id: Ident, field: Ident,
   type: z.enum(["select", "multiselect", "daterange", "range"]),
   label: z.string().max(60).nullish(),
+  default: z.union([Scalar, z.array(z.union([Scalar, z.null()])), z.null()]).optional(),
 }).strict();
 
 export const DashboardSpecSchema = z.object({
@@ -49,3 +51,22 @@ export const DashboardSpecSchema = z.object({
 }).strict();
 
 export type DashboardSpec = z.infer<typeof DashboardSpecSchema>;
+export type QueryIR = z.infer<typeof QueryIRSchema>;
+export type TileSpec = z.infer<typeof TileSpecSchema>;
+export type FilterSpec = z.infer<typeof FilterSpecSchema>;
+export type ChartSpec = z.infer<typeof ChartSpecSchema>;
+
+// Spec patches (mirror of apps/api/src/refract/spec/patch.py). The server is the authority; this catches typos early.
+const TileLayout = z.object({ id: Ident, layout: LayoutSchema }).strict();
+export const SpecPatchSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("add_tile"), tile: TileSpecSchema, auto_place: z.boolean().default(true) }).strict(),
+  z.object({ op: z.literal("remove_tile"), id: Ident }).strict(),
+  z.object({ op: z.literal("set_mark"), id: Ident, mark: z.enum(["bar", "line", "area", "table", "kpi"]) }).strict(),
+  z.object({ op: z.literal("set_title"), id: Ident.nullish(), title: z.string().min(1).max(120) }).strict(),
+  z.object({ op: z.literal("set_query"), id: Ident, query: QueryIRSchema }).strict(),
+  z.object({ op: z.literal("set_layouts"), layouts: z.array(TileLayout).max(24) }).strict(),
+  z.object({ op: z.literal("add_filter"), filter: FilterSpecSchema }).strict(),
+  z.object({ op: z.literal("remove_filter"), id: Ident }).strict(),
+  z.object({ op: z.literal("set_filter_default"), id: Ident, value: FilterSpecSchema.shape.default }).strict(),
+]);
+export type SpecPatch = z.infer<typeof SpecPatchSchema>;
