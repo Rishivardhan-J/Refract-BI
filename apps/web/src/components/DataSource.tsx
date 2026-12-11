@@ -31,15 +31,15 @@ export function DataSource() {
         <p className="text-sm">Drop a CSV or Excel file</p>
         <input ref={input} type="file" accept=".csv,.tsv,.xlsx,.xls" className="sr-only" aria-label="Upload file"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <button disabled={busy} onClick={() => input.current?.click()}
-            className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg disabled:opacity-50">
+            className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium whitespace-nowrap text-accent-fg disabled:opacity-50">
             {upload.isPending ? "Profiling…" : "Choose file"}
           </button>
-          {["sales", "logistics"].map((name) => (
+          {["sales", "logistics", "messy_sales"].map((name) => (
             <button key={name} disabled={busy} onClick={() => sample.mutate(name)}
-              className="rounded-md border border-border px-3 py-1.5 text-sm capitalize hover:bg-surface-2 disabled:opacity-50">
-              {sample.isPending && sample.variables === name ? "Loading…" : `Sample: ${name}`}
+              className="rounded-md border border-border px-3 py-1.5 text-sm capitalize whitespace-nowrap hover:bg-surface-2 disabled:opacity-50">
+              {sample.isPending && sample.variables === name ? "Loading…" : `Sample: ${name.replace("_", " ")}`}
             </button>
           ))}
         </div>

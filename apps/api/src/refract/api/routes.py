@@ -10,9 +10,11 @@ from sse_starlette.sse import EventSourceResponse
 
 from .. import __version__
 from ..agent import runs
+from ..agent.cleaner import CleaningPlan, plan_cleaning
 from ..agent.graph import run_ask
 from ..agent.interpreter import Interpretation, llm_available
 from ..data import store
+from ..data.clean.ops import OpError
 from ..data.ingest import IngestError
 from ..samples import SAMPLES
 from ..spec import DashboardSpec, QueryIR
@@ -74,6 +76,66 @@ def get_dataset(ds_id: str) -> store.Dataset:
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
     return ds
+
+
+def _guard(fn, *a):
+    """Run a dataset operation, translating store/op errors into HTTP errors."""
+    try:
+        return fn(*a)
+    except store.NotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except store.VersionConflict as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except (store.StoreError, OpError) as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except IngestError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/datasets/{ds_id}/clean/plan")
+async def clean_plan(ds_id: str) -> CleaningPlan:
+    ds = store.get(ds_id)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="dataset not found")
+    return await asyncio.to_thread(plan_cleaning, ds)
+
+
+class ApplyBody(BaseModel):
+    base_version: int = Field(ge=0)
+    ops: list[dict] = Field(min_length=1, max_length=50)
+
+
+@router.post("/datasets/{ds_id}/clean/apply")
+async def clean_apply(ds_id: str, body: ApplyBody) -> store.Dataset:
+    return await asyncio.to_thread(_guard, store.apply_ops, ds_id, body.ops, body.base_version)
+
+
+@router.post("/datasets/{ds_id}/undo")
+async def undo_dataset(ds_id: str) -> store.Dataset:
+    return await asyncio.to_thread(_guard, store.undo, ds_id)
+
+
+@router.post("/datasets/{ds_id}/redo")
+async def redo_dataset(ds_id: str) -> store.Dataset:
+    return await asyncio.to_thread(_guard, store.redo, ds_id)
+
+
+@router.get("/datasets/{ds_id}/recipe")
+def get_recipe(ds_id: str) -> store.Recipe:
+    ds = store.get(ds_id)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="dataset not found")
+    return store.recipe(ds)
+
+
+@router.post("/datasets/{ds_id}/refresh")
+async def refresh_dataset(ds_id: str, file: Annotated[UploadFile, File()]) -> dict:
+    """Replay the recipe on a new export. 409 with the report if the data contract is broken."""
+    raw = await file.read()
+    ds, report = await asyncio.to_thread(_guard, store.refresh, ds_id, raw, file.filename or "data.csv")
+    if ds is None:
+        raise HTTPException(status_code=409, detail=report.model_dump())
+    return {"dataset": ds.model_dump(), "report": report.model_dump()}
 
 
 class AskBody(BaseModel):

@@ -96,6 +96,7 @@ export function AnswerCard({ turn, onChoose }: { turn: Turn; onChoose: (i: numbe
             <button onClick={() => setShowSql((v) => !v)} className="underline">{showSql ? "Hide" : "View"} SQL</button>
             <button onClick={() => setShowData((v) => !v)} className="underline">{showData ? "Hide" : "View"} data</button>
             <span>{a.rows.length} rows{a.truncated ? " (truncated)" : ""}</span>
+            {a.dataset_version !== undefined && <span title="The version of your data this answer was computed on">data v{a.dataset_version}</span>}
             <span>{Object.values(a.timings).reduce((x, y) => x + y, 0).toFixed(0)} ms</span>
             <span>{a.source === "rules" ? "keyword matching" : a.source}</span>
             {!!a.repairs && <span>{a.repairs} auto-fix{a.repairs > 1 ? "es" : ""}</span>}

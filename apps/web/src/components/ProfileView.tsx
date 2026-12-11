@@ -7,7 +7,7 @@ export function ProfileView({ ds }: { ds: Dataset }) {
     <section aria-label="Dataset profile" className="rounded-xl border border-border bg-surface p-4">
       <h2 className="text-sm font-semibold text-muted">PROFILE</h2>
       <p className="mt-1 text-sm">
-        <span className="font-medium">{ds.name}</span> · {profile.row_count.toLocaleString()} rows ·{" "}
+        <span className="font-medium">{ds.name}</span> <span className="text-muted">v{ds.version}</span> · {profile.row_count.toLocaleString()} rows ·{" "}
         {profile.columns.length} columns
         {profile.duplicate_rows > 0 && <span className="text-danger"> · {profile.duplicate_rows} duplicate rows</span>}
       </p>

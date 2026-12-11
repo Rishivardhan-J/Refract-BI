@@ -217,6 +217,7 @@ def build_graph(ds: Dataset, run: Run):
             chart=spec.model_dump(exclude_none=True),
             ir=None if custom else i.ir.model_dump(),  # type: ignore[union-attr]
             custom_sql=custom,
+            dataset_version=ds.version,
             sql=state["compiled"].sql,
             explanation=state["compiled"].explanation,
             assumptions=i.assumptions,

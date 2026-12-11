@@ -26,6 +26,9 @@ jobs:
         working-directory: .
         run: |
           cd evals && uv run --project ../apps/api python run.py --system systems:rules --min-accuracy 0.75
+      - name: Cleaning eval (rules, no LLM)
+        working-directory: .
+        run: uv run --project apps/api python evals/cleaning/run_cleaning.py --system rules
 
   web:
     runs-on: ubuntu-latest

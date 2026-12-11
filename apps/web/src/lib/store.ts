@@ -32,6 +32,8 @@ interface State {
   dataset: Dataset | null;
   turns: Turn[];
   setDataset: (d: Dataset | null) => void;
+  /** Same dataset, new version (clean/undo/refresh): keep the conversation. */
+  updateDataset: (d: Dataset) => void;
   addTurn: (t: Turn) => void;
   patchTurn: (id: string, p: Partial<Turn> | ((t: Turn) => Partial<Turn>)) => void;
 }
@@ -40,6 +42,7 @@ export const useApp = create<State>((set) => ({
   dataset: null,
   turns: [],
   setDataset: (dataset) => set({ dataset, turns: [] }),
+  updateDataset: (dataset) => set({ dataset }),
   addTurn: (t) => set((s) => ({ turns: [t, ...s.turns] })),
   patchTurn: (id, p) =>
     set((s) => ({ turns: s.turns.map((t) => (t.id === id ? { ...t, ...(typeof p === "function" ? p(t) : p) } : t)) })),

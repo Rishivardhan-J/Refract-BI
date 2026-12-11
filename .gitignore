@@ -10,3 +10,4 @@ evals/datasets/*.parquet
 evals/last_run.json
 apps/web/src/lib/spec.generated.ts
 *.tsbuildinfo
+evals/cleaning/last_run.json

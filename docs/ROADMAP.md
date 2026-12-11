@@ -1,7 +1,7 @@
 # Refract BI — Roadmap and Status
 
 Reference file for the remaining phases. Strategy and rationale live in `docs/PLAN_v2.md`; the original plan is the PDF
-in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-10 (after P2).
+in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-11 (after P3).
 
 ---
 
@@ -12,13 +12,13 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 | P0 Foundations | Done | M0: CI runs an eval against a stub |
 | P1 Ask | Done | M1: question → chart end to end; baseline accuracy recorded |
 | P2 Refraction + verification | Done | M2: dev accuracy 97% on the Gemini path (target ≥75%); refraction + verifier demoed in tests/evals |
-| P3 Cleaning recipes | **Next** | |
-| P4 Dashboards | Not started | |
+| P3 Cleaning recipes | Done | M3: messy CSV → reviewed clean → re-upload refreshes via recipe replay; every change versioned, logged and undoable |
+| P4 Dashboards | **Next** | |
 | P5 Why? + suggestions | Not started | |
 | P6 Hardening | Not started | |
 | P7 Launch | Not started | |
 
-Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 changes are local and uncommitted until you ask for a commit; last CI-green commit is `160898f`.
+Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 is committed locally (`723733e`); P3 changes are local and uncommitted until you ask for a commit; last CI-green commit is `160898f`.
 
 ### What exists
 - **API** (`apps/api`, FastAPI, Python 3.12, uv): dashboard spec + Query IR (Pydantic), sandboxed DuckDB executor with
@@ -33,14 +33,24 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 changes a
   directly (`source: remembered`). `agent/verify.py`: empty/null/truncation, reconciliation (grouped sum/count = overall
   total under the same filters), magnitude bounds from the profile, and a Gemini judge that only runs if nothing
   failed. Web: `RefractionView`, verification checks list, "Custom SQL" tag, two sample datasets.
+- **P3 additions**: `data/clean/ops.py` (typed op library, trusted DuckDB, every identifier quoted / literal escaped;
+  per-op preview with affected rows, `new_nulls` for values an op can't convert, before→after samples),
+  `data/clean/detect.py` (deterministic detection: text dates with format voting and day/month ambiguity, numbers as text,
+  stray whitespace, case/typo spelling clusters that never guess on ties, duplicates, nulls, IQR outliers as info only),
+  `agent/cleaner.py` (plan = detection + optional Gemini review, re-validated; falls back to rules), versioned store
+  (`history[]` ↔ `v{n}.parquet`, undo/redo, redo-branch truncation, all-or-nothing apply with `base_version` 409 guard,
+  semantic-layer carry-over), recipe export and **refresh** (contract check → replay → one new version + report).
+  Routes: `clean/plan`, `clean/apply`, `undo`, `redo`, `recipe`, `refresh`. Web: Ask | Clean tabs, `CleanPanel`
+  (approve/reject per step, "approve all safe"), `HistoryPanel` (log, undo/redo, export, refresh report), `messy_sales`
+  sample, answers show "data vN".
 - **Evals** (`evals/`): outcome-based harness (answer / refraction / abstention) driving the real graph; 40 questions
   over `sales` + `logistics` in 9 categories, split 30 dev / 10 held-out `test`; systems `stub` (oracle), `systems:rules`,
   `systems:pipeline` (strict: errors if the LLM silently falls back).
   Metrics: accuracy, clarification P/R, abstention, injection, verifier precision, latency.
 - **Infra**: Docker compose (Postgres + API + web, Postgres not yet used), GitHub Actions CI (api + web jobs),
   `run-dev.sh`, spec JSON Schema in `packages/spec` (CI checks drift).
-- **Tests**: 47 API tests (adds a test per verifier rule, refraction choose/remember, repair loop, custom SQL,
-  sandbox rejection of custom SQL), 5 web tests.
+- **Tests**: 76 API tests (P3 adds ops, detection, planning with a mocked reviewer, versioning/undo, semantic carry-over,
+  refresh success/refusal/warnings, legacy `meta.json`), 13 web tests.
 
 ### Decisions made along the way
 - **LLM provider is Google Gemini** (`google-genai`, `GEMINI_API_KEY`, default model `gemini-3.5-flash-lite` via
@@ -58,6 +68,17 @@ because deterministic checks can't see a silently dropped filter. That is the ju
 keyword mode as much.
 Known eval misses: q032 "How is each carrier performing?" is answered with one multi-metric table instead of
 refracting. Keep it as an honest miss; don't tune to it.
+
+### P3 results (2026-12-11; synthetic, seeded; 10 variants incl. 2 clean controls, 22 injected issues)
+| system | detection recall | precision | fix rate | collateral | rows restored |
+|---|---|---|---|---|---|
+| rules | 1.00 | 1.00 | 1.00 | 0.000 | 10/10 |
+| Gemini-reviewed (`gemini-3.5-flash-lite`) | 1.00 | 0.944 | 1.00 | 0.000 | 10/10 |
+
+**Read these honestly:** the injections and the detector were written by the same author, so rules at 1.00 is a
+regression gate, not a generalisation claim. The Gemini path's only miss was one redundant (harmless) `trim` on a
+currency column. Nulls are scored for detection only (no op can restore missing data). The real test is messy data we
+didn't generate: collect a few real exports before trusting these numbers.
 
 ### Known gaps and debt (carry into later phases)
 1. ~~Gemini path never run against the real API.~~ Done in P2: the default model `gemini-2.5-flash` had been retired
@@ -77,6 +98,15 @@ refracting. Keep it as an honest miss; don't tune to it.
 8. No rate limits, token budgets, PII sample-suppression, or per-workspace scoping yet (all P6, except where noted below).
 9. CI uses Node-20-targeting actions (`checkout@v4`, `setup-uv@v5`, `setup-node@v4`, `pnpm/action-setup@v4`); bump when
    GitHub forces it. GitHub's contributor list may keep showing `claude` for a while (cache; history is clean).
+11. **P3 limits.** Version files, profiles and recipes are file-backed (move with debt #3); a single process-wide lock
+    serialises dataset mutations; every version is a full Parquet copy (fine at 50 MB, revisit with object storage);
+    nothing garbage-collects old versions or `.stage/` dirs after a crash. Previews are computed assuming earlier
+    steps are approved, so rejecting a step can change a later step's affected count (apply recomputes truthfully).
+    `map_values` matches exact post-trim strings, so rejecting `trim` can leave some variants unmapped. Fuzzy typo
+    merging only handles edit distance ≤ 1 (≤ 2 for long values) and never merges ties; short values like "Wset" are
+    left alone. No clipping/outlier op on purpose. Dates: formats are a fixed list; day/month ambiguity is flagged, not
+    resolved. Refresh keeps the original column names/types only; renamed source columns count as a missing column.
+    The "refresh" report is the data P4's "what changed" banner should reuse. Gemini cleaner may add redundant ops.
 10. DuckDB views read Parquet lazily, so the sandbox uses `allowed_paths` with `enable_external_access=false`; keep that
     invariant when adding datasets/versions (every readable file must be in the allowlist).
 
@@ -131,7 +161,7 @@ Budget assumption from the plan: ~12–15 h/week, one developer. Each phase ends
 - **Acceptance (M2):** dev-set accuracy ≥ 75% on the Gemini path; ambiguous question demo shows refraction; verifier
   flags a deliberately wrong answer; tests for each verifier rule.
 
-### P3 — Cleaning recipes (~2 weeks)
+### P3 — Cleaning recipes (DONE; kept for reference)
 **Goal:** reviewed, reversible, replayable cleaning.
 - **Typed op library** (deterministic execution): `parse_date`, `cast_currency/numeric`, `trim`, `map_values`,
   `dedupe`, `fill_null`, `split_column`, `rename`, `drop_column`. LLM only *selects and parameterises* ops; never writes transform SQL.
@@ -200,7 +230,7 @@ edits), (4) share links. **Never cut:** evals, the verifier, the sandbox, refrac
 Out of scope for v1: streaming data, multi-source joins, SSO, row-level security, scheduled emails, mobile app, ECharts, pie charts.
 
 ## 6. Open questions
-- Next phase is P3 (cleaning recipes). Confirm before starting.
+- Next phase is P4 (dashboards). It needs persistence, so decide the auth provider and Postgres timing first.
 - Auth provider (Supabase Auth vs Clerk) — needed before P4 persistence/sharing and P6.
 - Confirm the Gemini model name/pricing and whether a cheaper "fast" model suffices for routing/judging vs a stronger one for interpretation.
 - Hosting choice confirmation (Fly.io + Neon + R2 + Vercel) and budget.
