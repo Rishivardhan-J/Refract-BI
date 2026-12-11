@@ -1,11 +1,12 @@
 import asyncio
 import json
 import tempfile
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 from sse_starlette.sse import EventSourceResponse
 
 from .. import __version__
@@ -13,6 +14,8 @@ from ..agent import runs
 from ..agent.cleaner import CleaningPlan, plan_cleaning
 from ..agent.graph import run_ask
 from ..agent.interpreter import Interpretation, llm_available
+from ..analysis.run import run_why
+from ..analysis.suggest import suggest
 from ..data import store
 from ..data.clean.ops import OpError
 from ..data.ingest import IngestError
@@ -153,6 +156,55 @@ async def ask(ds_id: str, body: AskBody, p: Principal = Depends(principal)) -> d
     run = runs.create(p.workspace_id, ds_id, body.question.strip())
     asyncio.get_running_loop().run_in_executor(None, run_ask, ds, run)
     return {"run_id": run.id}
+
+
+class WhyBody(BaseModel):
+    question: str | None = Field(default=None, min_length=2, max_length=500)
+    ir: QueryIR | None = None  # the answer being explained (Why? button); otherwise the question names the metric
+    point: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}")  # a clicked time bucket
+    periods: dict[str, str] | None = None  # current_start/current_end/previous_start/previous_end (ISO dates)
+
+    @model_validator(mode="after")
+    def _need_something(self):
+        if self.ir is None and not self.question:
+            raise ValueError("send a question or the query to explain")
+        if self.periods is not None:
+            keys = {"current_start", "current_end", "previous_start", "previous_end"}
+            if set(self.periods) != keys:
+                raise ValueError("periods needs " + ", ".join(sorted(keys)))
+            for v in self.periods.values():
+                date.fromisoformat(v)
+        return self
+
+
+def start_why(ws: str, ds: store.Dataset, body: WhyBody, question: str | None = None) -> str:
+    """Create a run that explains a change; returns its id. Shared with the dashboard tile route."""
+    layer = ds.semantic
+    q = question or body.question
+    if q is None and body.ir is not None:
+        m = layer.metric(body.ir.metrics[0])
+        q = f"Why did {(m.label if m else body.ir.metrics[0]).lower()} change?"
+    run = runs.create(ws, ds.id, (q or "")[:500])
+    asyncio.get_running_loop().run_in_executor(None, run_why, ds, run, body.ir, body.point, body.periods)
+    return run.id
+
+
+@router.post("/datasets/{ds_id}/why", status_code=202)
+async def why(ds_id: str, body: WhyBody, p: Principal = Depends(principal)) -> dict[str, str]:
+    """Explain what drove the change in a metric between two periods (a run; follow it on /runs/{id}/events)."""
+    ds = store.get(p.workspace_id, ds_id)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="dataset not found")
+    return {"run_id": start_why(p.workspace_id, ds, body)}
+
+
+@router.get("/datasets/{ds_id}/suggestions")
+async def suggestions(ds_id: str, p: Principal = Depends(principal)) -> list[dict]:
+    ds = store.get(p.workspace_id, ds_id)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="dataset not found")
+    out = await asyncio.to_thread(suggest, ds.semantic, ds.profile, store.parquet_path(ds.id, ds.version))
+    return [s.model_dump() for s in out]
 
 
 class ChooseBody(BaseModel):

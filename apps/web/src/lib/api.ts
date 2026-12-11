@@ -61,9 +61,34 @@ export interface RefractOption {
 }
 export interface Refraction { question: string; term: string | null; options: RefractOption[] }
 export interface StepEvent { name: string; status: string; label: string }
+// ------------------------------ "Why?" (P5) ------------------------------
+export interface WhyPeriod { start: string; end: string; label: string }
+export interface WhyQuery { label: string; ir: Record<string, unknown>; sql: string }
+export interface WhyClaim { id: string; summary: string; queries: WhyQuery[] }
+export interface WhySegment {
+  dimension: string; value: string; before: number; after: number; delta: number; share: number | null;
+  base_share: number | null; excess: number | null; mix: number | null; rate: number | null;
+}
+export interface WhyDriver {
+  claim_id: string; dimension: string; dimension_label: string; value: string; before: number; after: number;
+  delta: number; share: number | null; excess: number | null; drill: WhyDriver | null; path: [string, string][];
+}
+export interface WhyTable { dimension: string; label: string; score: number; segments: WhySegment[] }
+export interface WhyResult {
+  metric: string; metric_label: string; agg: string; additive: boolean; grain: string;
+  current: WhyPeriod; previous: WhyPeriod; before: number; after: number; delta: number; pct: number | null;
+  direction: "up" | "down" | "flat"; asked_direction: "up" | "down" | null; routine: boolean; typical_pct: number | null;
+  z: number | null; drivers: WhyDriver[]; tables: WhyTable[]; claims: WhyClaim[]; filters_note: string | null;
+  assumptions: string[]; notes: string[]; verdict: Verification;
+  narration: { text: string; claims: string[] }[]; narration_source: string;
+}
+export interface WhyEvent { question: string; dataset_version: number; ir: QueryIR; result: WhyResult }
+export interface Suggestion { question: string; kind: "headline" | "trend" | "breakdown" | "top" | "compare" | "why"; reason: string }
+
 export type RunEvent =
   | { type: "step"; data: StepEvent }
   | { type: "answer"; data: Answer }
+  | { type: "why"; data: WhyEvent }
   | { type: "clarify"; data: { message: string } }
   | { type: "refract"; data: Refraction }
   | { type: "error"; data: { message: string } };
@@ -103,11 +128,11 @@ export const chooseReading = (runId: string, index: number) =>
 /** Subscribe to a run. Fetch-based so it can send the bearer token; resumes from Last-Event-ID if the connection drops. */
 export function streamRun(runId: string, onEvent: (e: RunEvent) => void): () => void {
   const ctrl = new AbortController();
-  const terminal = new Set(["answer", "clarify", "refract", "error"]);
+  const terminal = new Set(["answer", "why", "clarify", "refract", "error"]);
   void streamSSE(`/api/runs/${runId}/events`, {
     signal: ctrl.signal, headers: authHeaders,
     onMessage: (m) => {
-      if (!["step", "answer", "clarify", "refract", "error"].includes(m.event)) return;
+      if (!["step", "answer", "why", "clarify", "refract", "error"].includes(m.event)) return;
       onEvent({ type: m.event, data: JSON.parse(m.data) } as RunEvent);
       return terminal.has(m.event);
     },
@@ -208,3 +233,30 @@ export const queryShare = (token: string, filters: FilterValues, cross: CrossFil
   }).then((r) => json<DashboardResults>(r));
 export const shareFieldValues = (token: string, field: string) =>
   window.fetch(`/api/share/${token}/values/${encodeURIComponent(field)}`).then((r) => json<FieldValues>(r));
+
+// ------------------------------ why, suggestions, feedback (P5) ------------------------------
+export const startWhy = (dsId: string, body: { question?: string; ir?: QueryIR; point?: string }) =>
+  jpost(`/api/datasets/${dsId}/why`, body).then((r) => json<{ run_id: string }>(r));
+export const startTileWhy = (dashId: string, tileId: string, filters: FilterValues, cross: CrossFilter[]) =>
+  jpost(`/api/dashboards/${dashId}/tiles/${encodeURIComponent(tileId)}/why`, { filters, cross }).then((r) => json<{ run_id: string }>(r));
+export const getSuggestions = (dsId: string) => apiFetch(`/api/datasets/${dsId}/suggestions`).then((r) => json<Suggestion[]>(r));
+
+export type FeedbackReason = "wrong_number" | "misunderstood" | "wrong_chart" | "missing_data" | "slow" | "other";
+export interface Expected { kind: "sql" | "ambiguous" | "unanswerable"; sql?: string | null; readings?: string[]; category?: string | null }
+export interface Feedback {
+  id: string; dataset_id: string; dataset_name: string; run_id: string; dataset_version: number; kind: "answer" | "why";
+  verdict: "up" | "down"; question: string; reasons: FeedbackReason[]; comment: string; snapshot: Record<string, unknown>;
+  triage: "new" | "accepted" | "rejected"; expected: Expected | null; created_at: string; updated_at: string;
+}
+export const getFeedback = (runId: string) => apiFetch(`/api/runs/${runId}/feedback`).then((r) => json<Feedback | null>(r));
+export const putFeedback = (runId: string, body: { verdict: "up" | "down"; reasons?: FeedbackReason[]; comment?: string }) =>
+  apiFetch(`/api/runs/${runId}/feedback`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then((r) => json<Feedback>(r));
+export const listFeedback = (datasetId: string) => apiFetch(`/api/feedback?dataset_id=${encodeURIComponent(datasetId)}`).then((r) => json<Feedback[]>(r));
+export const triageFeedback = (id: string, body: { triage?: Feedback["triage"]; expected?: Expected }) =>
+  apiFetch(`/api/feedback/${id}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then((r) => json<Feedback>(r));
+export const exportFeedback = (datasetId?: string) =>
+  apiFetch(`/api/feedback/export${datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : ""}`).then((r) => json<Record<string, unknown>[]>(r));

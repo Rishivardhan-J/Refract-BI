@@ -15,3 +15,4 @@ evals/cleaning/last_run.json
 # playwright
 apps/web/test-results/
 apps/web/playwright-report/
+evals/why/last_run.json

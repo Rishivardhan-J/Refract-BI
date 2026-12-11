@@ -2,8 +2,10 @@ import { useState } from "react";
 import type { Answer } from "../lib/api";
 import type { Turn } from "../lib/store";
 import { ChartBody, DataTable } from "./ChartBody";
+import { FeedbackBar } from "./FeedbackBar";
 import { PinMenu } from "./PinMenu";
 import { RefractionView } from "./RefractionView";
+import { WhyView } from "./WhyView";
 
 const BADGE = {
   verified: ["Verified", "text-accent"],
@@ -16,7 +18,10 @@ function Body({ a }: { a: Answer }) {
 }
 
 /** `pinTo`: undefined = offer the pin menu, a dashboard id = pin straight to it, null = no pinning. */
-export function AnswerCard({ turn, onChoose, pinTo }: { turn: Turn; onChoose: (i: number) => void; pinTo?: string | null }) {
+export function AnswerCard({ turn, onChoose, pinTo, onWhy, onAsk, followUps = [] }: {
+  turn: Turn; onChoose: (i: number) => void; pinTo?: string | null;
+  onWhy?: (a: Answer) => void; onAsk?: (q: string) => void; followUps?: string[];
+}) {
   const [showSql, setShowSql] = useState(false);
   const [showData, setShowData] = useState(false);
   const a = turn.answer;
@@ -35,6 +40,7 @@ export function AnswerCard({ turn, onChoose, pinTo }: { turn: Turn; onChoose: (i
       {turn.status === "refract" && turn.refraction && (
         <RefractionView r={turn.refraction} busy={false} onChoose={onChoose} />
       )}
+      {turn.why && <WhyView e={turn.why} runId={turn.runId} />}
       {turn.status === "clarify" && <p className="mt-2 text-sm">{turn.message}</p>}
       {turn.status === "error" && <p role="alert" className="mt-2 text-sm text-danger">{turn.message}</p>}
       {a && (
@@ -43,6 +49,9 @@ export function AnswerCard({ turn, onChoose, pinTo }: { turn: Turn; onChoose: (i
             <h4 className="font-semibold">{a.title}</h4>
             <div className="flex items-center gap-2">
               {a.custom_sql && <span className="rounded border border-border px-1.5 text-xs text-muted">Custom SQL</span>}
+              {onWhy && a.ir && !a.custom_sql && (
+                <button onClick={() => onWhy(a)} title="Explain what drove the latest change in this number"
+                  className="rounded-md border border-border px-2 py-0.5 text-sm hover:bg-surface-2">Why?</button>)}
               {pinTo !== null && <PinMenu answer={a} fixedDashboard={pinTo ?? undefined} />}
               <span className={`text-xs ${BADGE[a.verification.status][1]}`} title={a.verification.reason}>
                 {BADGE[a.verification.status][0]}
@@ -80,6 +89,13 @@ export function AnswerCard({ turn, onChoose, pinTo }: { turn: Turn; onChoose: (i
           </div>
           {showSql && <pre className="mt-2 overflow-auto rounded-md bg-surface-2 p-3 text-xs"><code>{a.sql}</code></pre>}
           {showData && a.chart.mark !== "table" && <div className="mt-2"><DataTable columns={a.columns} rows={a.rows} /></div>}
+          <FeedbackBar runId={turn.runId} />
+          {onAsk && followUps.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Follow-up questions">
+              <span className="text-xs text-muted">Next:</span>
+              {followUps.map((q) => <button key={q} onClick={() => onAsk(q)}
+                className="rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-surface-2">{q}</button>)}
+            </div>)}
         </>
       )}
     </article>

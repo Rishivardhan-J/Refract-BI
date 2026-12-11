@@ -1,7 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { chooseReading, startAsk, streamRun, type Dataset } from "../lib/api";
+import { chooseReading, getSuggestions, startAsk, startWhy, streamRun, type Answer, type Dataset } from "../lib/api";
 import { applyEvent, useApp, type Turn } from "../lib/store";
-import { suggestQuestions } from "../lib/suggest";
+import { followUps, suggestQuestions } from "../lib/suggest";
 import { AnswerCard } from "./AnswerCard";
 
 export function AskPanel({ ds }: { ds: Dataset }) {
@@ -29,6 +30,20 @@ export function AskPanel({ ds }: { ds: Dataset }) {
     }
   }
 
+  async function explain(a: Answer) {
+    if (!a.ir) return;
+    setErr(null);
+    const m = ds.semantic.metrics.find((x) => x.name === a.ir!.metrics[0]);
+    const question = `Why did ${(m?.label ?? "this").toLowerCase()} change?`;
+    try {
+      const { run_id } = await startWhy(ds.id, { question, ir: a.ir });
+      addTurn({ id: run_id, runId: run_id, question, steps: [], status: "running" });
+      follow(run_id, run_id);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+
   async function choose(turn: Turn, index: number) {
     setErr(null);
     try {
@@ -39,6 +54,10 @@ export function AskPanel({ ds }: { ds: Dataset }) {
       setErr((e as Error).message);
     }
   }
+
+  const sugg = useQuery({ queryKey: ["suggestions", ds.id, ds.version], queryFn: () => getSuggestions(ds.id), retry: false, staleTime: 60_000 });
+  const chips = sugg.data?.length ? sugg.data : suggestQuestions(ds).map((question) => ({ question, kind: "headline" as const, reason: "" }));
+  const newest = turns.find((t) => t.status === "done" && t.answer)?.id;
 
   return (
     <section aria-label="Ask a question" className="space-y-3">
@@ -51,13 +70,15 @@ export function AskPanel({ ds }: { ds: Dataset }) {
       {err && <p role="alert" className="text-sm text-danger">{err}</p>}
       {turns.length === 0 && (
         <div className="flex flex-wrap gap-2">
-          {suggestQuestions(ds).map((s) => (
-            <button key={s} onClick={() => ask(s)}
-              className="rounded-full border border-border px-3 py-1 text-sm hover:bg-surface-2">{s}</button>
+          {chips.map((s) => (
+            <button key={s.question} onClick={() => ask(s.question)} title={s.reason || undefined}
+              className={`rounded-full border px-3 py-1 text-sm hover:bg-surface-2 ${s.kind === "why" ? "border-accent text-accent" : "border-border"}`}>{s.question}</button>
           ))}
         </div>
       )}
-      <div className="space-y-3">{turns.map((t) => <AnswerCard key={t.id} turn={t} onChoose={(i) => choose(t, i)} />)}</div>
+      <div className="space-y-3">{turns.map((t) => (
+        <AnswerCard key={t.id} turn={t} onChoose={(i) => choose(t, i)} onWhy={explain} onAsk={ask}
+          followUps={t.id === newest && t.answer ? followUps(t.answer, ds) : []} />))}</div>
     </section>
   );
 }

@@ -12,6 +12,7 @@ from ..db.engine import get_engine
 from .auth import check_startup
 from .dashboards import public
 from .dashboards import router as dashboards_router
+from .feedback import router as feedback_router
 from .routes import router
 
 
@@ -41,6 +42,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(router, prefix="/api")
     app.include_router(dashboards_router, prefix="/api")
+    app.include_router(feedback_router, prefix="/api")
     app.include_router(public, prefix="/api")
     return app
 

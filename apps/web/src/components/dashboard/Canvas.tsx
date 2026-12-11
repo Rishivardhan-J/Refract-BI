@@ -23,6 +23,7 @@ interface Props {
   onSelect?: (id: string | null) => void;
   onLayout?: (grid: GridItem[]) => void;
   onRemove?: (id: string) => void;
+  onWhy?: (id: string) => void;
 }
 
 export function Canvas(p: Props) {
@@ -53,7 +54,7 @@ export function Canvas(p: Props) {
           {p.spec.tiles.map((t, i) => (
             <div key={t.id}>
               <TileCard tile={t} index={i + 1} res={byId.get(t.id)} loading={p.loading} kinds={p.kinds} editable={p.editable}
-                cross={p.cross} selected={p.selected === t.id} onSelect={p.onSelect} onRemove={p.onRemove} onCross={p.onCross}
+                cross={p.cross} selected={p.selected === t.id} onSelect={p.onSelect} onRemove={p.onRemove} onCross={p.onCross} onWhy={p.onWhy}
                 onView={(v) => { views.current[t.id] = v; }} getView={() => views.current[t.id] ?? null} />
             </div>
           ))}
@@ -70,12 +71,13 @@ const icons = {
   edit: <svg viewBox="0 0 24 24" className={ICON} aria-hidden><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" /></svg>,
   more: <svg viewBox="0 0 24 24" className={ICON} aria-hidden><path d="M12 5v.01M12 12v.01M12 19v.01" /></svg>,
   close: <svg viewBox="0 0 24 24" className={ICON} aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>,
+  why: <svg viewBox="0 0 24 24" className={ICON} aria-hidden><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17v.01" /></svg>,
 };
 const ib = "rounded p-1 text-muted hover:bg-surface-2 hover:text-fg";
 
-function TileCard({ tile, index, res, loading, kinds, editable, cross, selected, onSelect, onRemove, onCross, onView, getView }: {
+function TileCard({ tile, index, res, loading, kinds, editable, cross, selected, onSelect, onRemove, onCross, onWhy, onView, getView }: {
   tile: TileSpec; index: number; res?: TileResult; loading: boolean; kinds: Kinds; editable: boolean; cross: CrossFilter | null;
-  selected: boolean; onSelect?: (id: string | null) => void; onRemove?: (id: string) => void;
+  selected: boolean; onSelect?: (id: string | null) => void; onRemove?: (id: string) => void; onWhy?: (id: string) => void;
   onCross: (tile: string, field: string, value: string | number | boolean) => void;
   onView: (v: View | null) => void; getView: () => View | null;
 }) {
@@ -112,6 +114,8 @@ function TileCard({ tile, index, res, loading, kinds, editable, cross, selected,
                   {png && <button onClick={() => { void exportPng(); close(); }} aria-label={`Export ${title} as PNG`} className="rounded px-2 py-1 text-left hover:bg-surface-2">Download PNG</button>}
                 </div>)}
             </Popover>)}
+          {onWhy && res && !res.error && rows.length > 0 && (
+            <button onClick={() => onWhy(tile.id)} aria-label={`Why did ${title} change?`} title="Why did this change?" className={ib}>{icons.why}</button>)}
           {editable && onSelect && <button onClick={() => onSelect(tile.id)} aria-label={`Edit ${title}`} title="Edit this chart" className={ib}>{icons.edit}</button>}
           {editable && onRemove && <button onClick={() => onRemove(tile.id)} aria-label={`Remove ${title}`} title="Remove" className={`${ib} hover:text-danger`}>{icons.close}</button>}
         </div>

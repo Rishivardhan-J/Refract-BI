@@ -18,7 +18,7 @@ from ..db.engine import now_iso
 from ..db.models import RunRow
 
 log = logging.getLogger(__name__)
-TERMINAL = ("answer", "clarify", "refract", "error")
+TERMINAL = ("answer", "why", "clarify", "refract", "error")
 
 
 @dataclass

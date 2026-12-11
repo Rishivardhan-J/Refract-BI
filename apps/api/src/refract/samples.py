@@ -91,4 +91,35 @@ def messy_sales_next() -> pl.DataFrame:
     return _messy(12, 1800, 5001)
 
 
-SAMPLES = {"sales": sales, "logistics": logistics, "messy_sales": messy_sales}
+def retail() -> pl.DataFrame:
+    """Orders with a planted story for the "Why?" demo: in November 2025 (the last complete month) West / Enterprise
+    orders collapse while everything else stays flat; December 2025 is only partly present, so its total looks like a
+    crash (it is not)."""
+    rng = random.Random(2040)
+    regions = ["North", "South", "East", "West"]
+    channels = ["Online", "Retail", "Partner"]
+    segments, seg_w = ["Enterprise", "SMB", "Consumer"], [0.40, 0.40, 0.20]
+    products = ["Widget", "Gadget", "Gizmo", "Doohickey"]
+    amount_range = {"Enterprise": (200, 900), "SMB": (60, 260), "Consumer": (15, 120)}
+    start, end = date(2024, 1, 1), date(2025, 12, 12)
+    span = (end - start).days + 1
+    rows = []
+    for i in range(12000):
+        d = start + timedelta(days=rng.randrange(span))
+        region = rng.choice(regions)
+        segment = rng.choices(segments, seg_w)[0]
+        if region == "West" and segment == "Enterprise" and (d.year, d.month) == (2025, 11) and rng.random() < 0.8:
+            continue  # the planted drop
+        lo, hi = amount_range[segment]
+        rows.append({
+            "order_id": len(rows) + 1, "order_date": d, "region": region, "channel": rng.choice(channels),
+            "segment": segment, "product": rng.choice(products), "quantity": rng.randint(1, 8),
+            "amount": round(rng.uniform(lo, hi), 2),
+        })
+    rows.sort(key=lambda r: r["order_date"])
+    for n, r in enumerate(rows, 1):
+        r["order_id"] = n
+    return pl.DataFrame(rows)
+
+
+SAMPLES = {"sales": sales, "logistics": logistics, "messy_sales": messy_sales, "retail": retail}

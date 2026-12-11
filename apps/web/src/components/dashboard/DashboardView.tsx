@@ -16,6 +16,7 @@ import { EditBox } from "./EditBox";
 import { FilterBar } from "./FilterBar";
 import { Inspector } from "./Inspector";
 import { ShareDialog } from "./ShareDialog";
+import { WhyDialog } from "./WhyDialog";
 
 export function DashboardView({ ds }: { ds: Dataset }) {
   const qc = useQueryClient();
@@ -25,6 +26,7 @@ export function DashboardView({ ds }: { ds: Dataset }) {
   const [newName, setNewName] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [panel, setPanel] = useState<"share" | null>(null);
+  const [whyTile, setWhyTile] = useState<string | null>(null);
   const [cross, setCross] = useState<CrossFilter | null>(null);
   const [values, setValues] = useState<FilterValues>({});
   const patch = usePatch();
@@ -39,7 +41,7 @@ export function DashboardView({ ds }: { ds: Dataset }) {
   const labels = useMemo(() => Object.fromEntries(ds.semantic.dimensions.map((d) => [d.name, d.label])), [ds.semantic]);
 
   // new dashboard: start from its saved filter defaults; edits: keep what the user set, default what is new
-  useEffect(() => { setCross(null); setSelected(null); setPanel(null); setValues({}); }, [dashId]);
+  useEffect(() => { setCross(null); setSelected(null); setPanel(null); setWhyTile(null); setValues({}); }, [dashId]);
   useEffect(() => { if (dash) setValues((cur) => syncValues(dash.spec, cur)); }, [dash?.id, dash?.spec.filters.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const body = dash ? activeValues(dash.spec, values) : {};
@@ -132,7 +134,7 @@ export function DashboardView({ ds }: { ds: Dataset }) {
           ) : (
             <div className={`grid items-start gap-3 ${tile || panel ? "lg:grid-cols-[1fr_300px]" : ""}`}>
               <Canvas spec={dash.spec} results={results} loading={res.isPending} kinds={kinds} editable cross={cross} onCross={onCross}
-                selected={selected} onSelect={setSelected} onLayout={onLayout}
+                selected={selected} onSelect={setSelected} onLayout={onLayout} onWhy={setWhyTile}
                 onRemove={(id) => { setSelected(null); void apply([{ op: "remove_tile", id }], "Removed a chart").catch(() => undefined); }} />
               {panel === "share" ? <ShareDialog dashboardId={dash.id} onClose={() => setPanel(null)} />
                 : tile && <Inspector key={`${tile.id}-${dash.version}`} tile={tile} semantic={ds.semantic} kinds={kinds} busy={patch.isPending}
@@ -140,6 +142,10 @@ export function DashboardView({ ds }: { ds: Dataset }) {
                     onApply={(ops) => void apply(ops).catch(() => undefined)}
                     onRemove={() => { setSelected(null); void apply([{ op: "remove_tile", id: tile.id }], "Removed a chart").catch(() => undefined); }} />}
             </div>)}
+          {whyTile && (
+            <WhyDialog key={`${whyTile}-${JSON.stringify(body)}-${JSON.stringify(cross)}`} dashId={dash.id} tileId={whyTile}
+              title={results?.find((t) => t.id === whyTile)?.chart.title ?? "this chart"} filters={body} cross={cross ? [cross] : []}
+              onClose={() => setWhyTile(null)} />)}
           {dash.spec.tiles.length === 0 && panel === "share" && <ShareDialog dashboardId={dash.id} onClose={() => setPanel(null)} />}
           {res.isError && <p role="alert" className="text-sm text-danger">{(res.error as Error).message}</p>}
           <p className="text-xs text-muted">Data v{ds.version} · dashboard v{dash.version} · {dash.description}</p>

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Answer, Dataset, Refraction, RunEvent, StepEvent } from "./api";
+import type { Answer, Dataset, Refraction, RunEvent, StepEvent, WhyEvent } from "./api";
 
 export interface Turn {
   id: string;
@@ -8,6 +8,7 @@ export interface Turn {
   steps: StepEvent[];
   status: "running" | "done" | "clarify" | "refract" | "error";
   answer?: Answer;
+  why?: WhyEvent;
   refraction?: Refraction;
   message?: string;
 }
@@ -19,6 +20,8 @@ export function applyEvent(t: Turn, e: RunEvent): Partial<Turn> {
       return { steps: [...t.steps.filter((s) => s.name !== e.data.name), e.data] };
     case "answer":
       return { status: "done", answer: e.data, refraction: undefined };
+    case "why":
+      return { status: "done", why: e.data, answer: undefined, refraction: undefined };
     case "refract":
       return { status: "refract", refraction: e.data };
     case "clarify":
@@ -28,7 +31,7 @@ export function applyEvent(t: Turn, e: RunEvent): Partial<Turn> {
   }
 }
 
-export type Tab = "ask" | "clean" | "dashboards";
+export type Tab = "ask" | "clean" | "dashboards" | "feedback";
 
 interface State {
   dataset: Dataset | null;

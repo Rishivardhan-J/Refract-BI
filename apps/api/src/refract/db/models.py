@@ -85,3 +85,27 @@ class ShareLinkRow(Base):
     created_at: Mapped[str] = mapped_column(sa.String(32))
     expires_at: Mapped[str] = mapped_column(sa.String(32))
     revoked_at: Mapped[str | None] = mapped_column(sa.String(32), nullable=True)
+
+
+class FeedbackRow(Base):
+    """A 👍/👎 on an answer or a "Why?" result, with a server-side snapshot of what the user saw, plus triage state.
+    Accepted rows can be exported as eval cases; nothing reaches the eval set without a human accepting it."""
+
+    __tablename__ = "feedback"
+    __table_args__ = (sa.UniqueConstraint("workspace_id", "run_id", name="uq_feedback_workspace_run"),)
+    id: Mapped[str] = mapped_column(sa.String(32), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(sa.ForeignKey("workspaces.id"), index=True)
+    dataset_id: Mapped[str] = mapped_column(sa.String(32), index=True)
+    dataset_name: Mapped[str] = mapped_column(sa.String(255))
+    run_id: Mapped[str] = mapped_column(sa.String(32))
+    dataset_version: Mapped[int] = mapped_column(sa.Integer, default=0)
+    kind: Mapped[str] = mapped_column(sa.String(16))  # answer | why
+    verdict: Mapped[str] = mapped_column(sa.String(8))  # up | down
+    question: Mapped[str] = mapped_column(sa.String(600))
+    reasons: Mapped[list] = mapped_column(sa.JSON)
+    comment: Mapped[str] = mapped_column(sa.String(1000), default="")
+    snapshot: Mapped[dict] = mapped_column(sa.JSON)
+    triage: Mapped[str] = mapped_column(sa.String(16), default="new")  # new | accepted | rejected
+    expected: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)  # {kind: sql|clarify|abstain, sql?, category?}
+    created_at: Mapped[str] = mapped_column(sa.String(32))
+    updated_at: Mapped[str] = mapped_column(sa.String(32))

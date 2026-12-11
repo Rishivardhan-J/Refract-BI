@@ -36,7 +36,7 @@ export function DataSource() {
             className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium whitespace-nowrap text-accent-fg disabled:opacity-50">
             {upload.isPending ? "Profiling…" : "Choose file"}
           </button>
-          {["sales", "logistics", "messy_sales"].map((name) => (
+          {["sales", "logistics", "retail", "messy_sales"].map((name) => (
             <button key={name} disabled={busy} onClick={() => sample.mutate(name)}
               className="rounded-md border border-border px-3 py-1.5 text-sm capitalize whitespace-nowrap hover:bg-surface-2 disabled:opacity-50">
               {sample.isPending && sample.variables === name ? "Loading…" : `Sample: ${name.replace("_", " ")}`}

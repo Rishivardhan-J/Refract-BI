@@ -2,7 +2,7 @@
 
 *One question in. Every view out.* — an AI-native BI tool: upload a CSV, ask in plain language, get verified charts and dashboards.
 
-Status: **P0 Foundations**, **P1 Ask**, **P2 Refraction + verification**, **P3 Cleaning recipes** and **P4 Dashboards** complete (see `docs/PLAN_v2.md` for the roadmap; v1 plan PDF is the original).
+Status: **P0 Foundations**, **P1 Ask**, **P2 Refraction + verification**, **P3 Cleaning recipes**, **P4 Dashboards** and **P5 Why? + suggestions + feedback** complete (see `docs/PLAN_v2.md` for the roadmap; v1 plan PDF is the original).
 
 ## Layout
 
@@ -17,10 +17,12 @@ apps/api/        FastAPI + DuckDB sandbox + spec models (Python 3.12, uv)
   src/refract/db/        SQLAlchemy models, Alembic migrations (packaged), engine (Postgres or SQLite)
   src/refract/dashboards/ dashboard store (versioned specs), tile evaluation, filters, chat edits, share links, diffs
   src/refract/spec/patch.py  typed spec patches: the only way a dashboard changes
-  src/refract/api/       HTTP routes (datasets, ask, runs, dashboards, public share), JWT auth
+  src/refract/analysis/  Why? driver analysis, narration (grounded), suggested questions
+  src/refract/feedback/  👍/👎 store, triage, export to eval format
+  src/refract/api/       HTTP routes (datasets, ask, why, runs, dashboards, feedback, public share), JWT auth
 apps/web/        React + TS + Vite + Tailwind v4, graphite/emerald light+dark theme
 packages/spec/   dashboard.schema.json (generated from Pydantic; CI checks drift)
-evals/           Result-set eval harness, sample dataset generator, questions; evals/cleaning/ = cleaning evals
+evals/           Result-set eval harness, sample dataset generator, questions; evals/cleaning/, evals/why/, evals/dashboard_edits/
 docker-compose.yml, .github/workflows/ci.yml
 ```
 
@@ -130,6 +132,31 @@ answer's *query IR*, not SQL, so it stays refreshable and can be re-filtered; an
 **Chat-edit evals:** `uv run --project apps/api python evals/dashboard_edits/run_edits.py --system rules|pipeline`
 scores the *resulting spec* (and whether impossible requests are refused). Results are in `docs/ROADMAP.md`.
 
+## Why? (P5)
+
+Ask **"Why did revenue drop?"** (or press **Why?** on an answer or a dashboard tile). Refract compares the last *complete* period
+with the one before it (an unfinished month is left out and says so) and breaks the change down by every category:
+
+- **Deterministic.** Every number is a normal query through the compiler and the sandbox. Segment changes must add up to the total
+  change (checked; if they don't, the result is marked Unverified). A segment stands out by how much more of the change it carries
+  than its share of the base; Refract then looks inside it ("West → Enterprise") and at what's left outside it. Averages are split into
+  mix and rate; counts and sums add up exactly; distinct counts are listed without shares and flagged.
+- **Honest about noise.** If the change is inside the metric's own usual period-to-period swing, it says so and names no cause. If you
+  asked about a drop and the number actually rose, it says that first.
+- **Every sentence links to its query.** The numbered chips under the text reveal the SQL. With a Gemini key the model only rephrases
+  the computed claims, and a sentence that quotes a number the claims don't contain is dropped (the template wording is used instead).
+- The **retail** sample has a planted story (West / Enterprise collapses in Nov 2025; Dec 2025 is only partly present) to try it on.
+
+**Suggested questions** come from the data (trend at a sensible grain, breakdowns, top-N, a second measure, and a "Why did X drop?"
+only if the metric really moved ≥ 10%); each answer also offers follow-ups.
+
+**Feedback.** 👍/👎 under every answer and Why? result (👎 asks what was wrong). The **Feedback** tab is a triage inbox: say what the
+right behaviour was (corrected SQL is checked and run against your data), accept, and **Export accepted for evals** to get cases in the
+`evals/questions.json` format. Nothing is added to the eval set automatically.
+
+**Why? eval:** `uv run --project apps/api python evals/why/run_why.py --system rules|pipeline` scores driver analysis on seeded datasets
+with planted causes (including noise-only controls and a partial-month trap). Results are in `docs/ROADMAP.md`.
+
 ## Accounts and data (P4 prerequisites)
 
 Metadata lives in **Postgres** (SQLAlchemy + Alembic; migrations run on API start, `uv run python -m refract.db.migrate up|down`
@@ -150,13 +177,16 @@ behaves exactly like a missing one (404, never 403). For the web sign-in screen 
 `VITE_SUPABASE_ANON_KEY` (the *anon* key only). See `.env.example`. On a Supabase database you can also apply
 `apps/api/src/refract/db/supabase_rls.sql` (deny-all row-level security as defence in depth).
 
-## Known limits (P4)
+## Known limits
 
 Single API process for dataset mutations on SQLite (Postgres adds a cross-process lock). No rate limits yet, including on
 public share links (P6). Dragging tiles is mouse/touch only; the tile settings panel is the keyboard path. Share links copy
 the data file, and expired links' files are not yet garbage-collected. Numeric range filters and multi-dashboard
-cross-filters aren't built. Answers take ~6 s (p50) with Gemini because verification adds an LLM call.
+cross-filters aren't built. Answers take ~6 s (p50) with Gemini because verification adds an LLM call. Why? compares calendar
+periods only (no fiscal calendars or year-over-year), explains the latest period from the button, and only recognises "why" phrasings
+like *why did…*, *what drove…*, *explain…*.
 
-## Next (P5)
+## Next (P6)
 
-"Why?" driver analysis, smarter suggested questions, 👍/👎 feedback feeding the evals.
+Hardening: sandbox security review (subprocess isolation, prompt-injection incl. column names), PII handling, rate limits and
+budgets, durable runs, load test, accessibility pass, held-out eval run.

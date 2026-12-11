@@ -4,6 +4,7 @@ import { AskPanel } from "./components/AskPanel";
 import { CleanPanel } from "./components/CleanPanel";
 import { DataSource } from "./components/DataSource";
 import { DashboardView } from "./components/dashboard/DashboardView";
+import { FeedbackPanel } from "./components/FeedbackPanel";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { ProfileView } from "./components/ProfileView";
 import { SignIn } from "./components/SignIn";
@@ -13,7 +14,7 @@ import { initAuth, signOut, supabaseConfigured, useAuth } from "./lib/auth";
 import { likelyIssues } from "./lib/clean";
 import { useApp } from "./lib/store";
 
-const TABS = [["ask", "Ask"], ["clean", "Clean"], ["dashboards", "Dashboards"]] as const;
+const TABS = [["ask", "Ask"], ["clean", "Clean"], ["dashboards", "Dashboards"], ["feedback", "Feedback"]] as const;
 
 export default function App() {
   const health = useQuery({ queryKey: ["health"], queryFn: getHealth, retry: false });
@@ -70,6 +71,7 @@ export default function App() {
             {tab === "ask" && <AskPanel ds={ds} />}
             {tab === "clean" && <CleanPanel key={ds.id} ds={ds} />}
             {tab === "dashboards" && <DashboardView key={ds.id} ds={ds} />}
+            {tab === "feedback" && <FeedbackPanel key={ds.id} ds={ds} />}
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border p-10 text-center">

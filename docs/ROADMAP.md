@@ -1,7 +1,7 @@
 # Refract BI — Roadmap and Status
 
 Reference file for the remaining phases. Strategy and rationale live in `docs/PLAN_v2.md`; the original plan is the PDF
-in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-11 (after P4).
+in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-11 (after P5).
 
 ---
 
@@ -14,11 +14,11 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 | P2 Refraction + verification | Done | M2: dev accuracy 97% on the Gemini path (target ≥75%); refraction + verifier demoed in tests/evals |
 | P3 Cleaning recipes | Done | M3: messy CSV → reviewed clean → re-upload refreshes via recipe replay; every change versioned, logged and undoable |
 | P4 Dashboards | Done | M4: ask → pin → filter → edit → share works end to end in a real browser (Playwright); durable Postgres storage and JWT auth under it |
-| P5 Why? + suggestions | **Next** | |
-| P6 Hardening | Not started | |
+| P5 Why? + suggestions + feedback | Done | M5: "why did revenue drop?" names West / Enterprise with the query behind every claim; 👍/👎 captured, triaged and exported as eval cases (Playwright) |
+| P6 Hardening | **Next** | |
 | P7 Launch | Not started | |
 
-Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). **P4 is committed and pushed** (see git log). CI was rewritten (Postgres service, migration check, edit eval, new `e2e` job) and had not run on GitHub when this was written: check the first run.
+Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). P4 is committed and pushed (see git log). **P5 is implemented and verified locally but not committed** at the time of writing. CI was rewritten (Postgres service, migration check, edit eval, new `e2e` job) and had not run on GitHub when this was written: check the first run.
 
 ### What exists
 - **API** (`apps/api`, FastAPI, Python 3.12, uv): dashboard spec + Query IR (Pydantic), sandboxed DuckDB executor with
@@ -69,18 +69,56 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 ar
   - *Web:* Dashboards tab (react-grid-layout v2; drag/resize; tile settings panel; chat edit box with Undo and an inline
     "add a chart" ask; filter bar; click-to-cross-filter; changes banner; share panel; CSV/PNG export; Data toggle as
     the accessible chart alternative; single-column layout on phones), Pin menu on answers, public `/s/:token` page.
+- **P5 additions**
+  - *Driver analysis* (`analysis/drivers.py`, all deterministic; every number is a `QueryIR` run through `compile_ir` and the
+    sandbox): compares the last **complete** period with the one before (a trailing partial month is excluded and said so;
+    grain fitted to the data span; or a clicked `point`, or explicit periods). Per category, each segment's change must add up to
+    the total change (**reconciliation check**; a failure makes the result `unverified`). A segment's *excess* = share of the
+    change minus share of the base picks what stands out, then it drills one level ("West → Enterprise"; near-ties go to the
+    broader segment), then looks at what is left outside the primary driver. Sums/counts decompose additively, **averages split
+    into mix and rate** (midpoint rule, exact), distinct/min/max are listed without shares and get a caveat. A **significance
+    check** compares the change with this metric's own period-to-period swing (robust MAD over complete periods): inside the
+    usual swing it says "routine" and names no cause (`routine`, `typical_pct`, `z`). Every claim carries the SQL behind it.
+  - *Narration* (`analysis/narrate.py`): a template narrator always works (keyword mode); with Gemini the model rewrites the same
+    claims but every sentence must cite claim ids and may only quote numbers (and letter+digit tokens) present in those claims, or
+    it is dropped; fewer than two good sentences falls back to the template. `narration_source` says which was used.
+  - *Run flow:* a question matching `why` (`is_why_question`) is routed in `run_ask` to `analysis/run.py` (metric found by the normal
+    interpreter on the question minus "why did …"; no metric / no date column / one period of data → a `clarify` with a plain
+    message). New terminal SSE event `why`. Routes: `POST /datasets/{id}/why` (question and/or `ir`, optional `point`/`periods`),
+    `POST /dashboards/{id}/tiles/{tile}/why` (dashboard filters merged server-side), `GET /datasets/{id}/suggestions`.
+  - *Suggestions* (`analysis/suggest.py`): headline, trend at a fitted grain, breakdowns of the 2 best small categories, top-N for a
+    large one, a second metric, and **"Why did X drop/rise?" only when the last complete period moved ≥ 10%**. A test asserts the
+    keyword interpreter answers every suggestion directly on every sample. Web: follow-up chips under the newest answer
+    (`lib/suggest.ts#followUps`).
+  - *Feedback* (`feedback/store.py`, `api/feedback.py`, migration `0002_feedback`): `PUT/GET/DELETE /runs/{id}/feedback` (one per run,
+    snapshot of what the user saw taken **server-side** from the run's terminal event), `GET /feedback`, `PATCH /feedback/{id}`
+    (triage; corrected SQL / readings are validated with the sandbox validator **and executed** against the dataset),
+    `GET /feedback/export` (accepted answer feedback in the `evals/questions.json` shape, `split: "dev"`, `source: "feedback"`).
+    A 👍 on an answer can be accepted with its own SQL as the reference; Why? feedback is stored but cannot become an eval case.
+    Changing a vote re-opens triage. `evals/` is never written by the app: promotion into `questions.json` stays manual.
+  - *Web:* Why? button on answer cards and dashboard tiles (dialog), `WhyView` (headline, narration with numbered claim chips that
+    reveal the SQL, red/green contribution chart with a Data toggle, all breakdowns, checks, notes), `FeedbackBar` on every answer and
+    Why result (👎 asks for reasons + comment), **Feedback tab** (triage inbox, SQL editor, export), `retail` sample (planted story:
+    West / Enterprise collapse in Nov 2025, partial Dec 2025).
 - **Evals** (`evals/`): outcome-based harness (answer / refraction / abstention) driving the real graph; 40 questions
   over `sales` + `logistics` in 9 categories, split 30 dev / 10 held-out `test`; systems `stub` (oracle), `systems:rules`,
-  `systems:pipeline` (strict: errors if the LLM silently falls back).
+  `systems:pipeline` (strict: errors if the LLM silently falls back). `evals/why/` scores driver analysis on seeded synthetic
+  datasets with planted causes (see P5 results). `evals/` also gets a place for feedback-derived candidates (below).
   Metrics: accuracy, clarification P/R, abstention, injection, verifier precision, latency.
 - **Infra**: Docker compose (Postgres + API + web; API data volume; auth/Supabase vars passed through), GitHub Actions CI
-  (api on Postgres + migration check + evals incl. edit eval, web, e2e), `run-dev.sh` (Postgres via Docker, else SQLite; plain `uvicorn` uses SQLite;
+  (api on Postgres + migration check + evals incl. edit eval and why eval, web, e2e), `run-dev.sh` (Postgres via Docker, else SQLite; plain `uvicorn` uses SQLite;
   `REFRACT_PG_PORT` if 5432 is taken), spec JSON Schema in `packages/spec` (CI checks drift).
-- **Tests**: 128 API tests (run on SQLite by default and on Postgres in CI: `REFRACT_TEST_DATABASE_URL`), 44 web unit tests,
-  2 Playwright tests. P4 added: auth modes and token rejection, cross-tenant isolation on every route (datasets, runs, dashboards,
+- **Tests**: 159 API tests (run on SQLite by default and on Postgres in CI: `REFRACT_TEST_DATABASE_URL`), 59 web unit tests,
+  4 Playwright tests. P4 added: auth modes and token rejection, cross-tenant isolation on every route (datasets, runs, dashboards,
   shares), runs surviving a restart (including date-bearing results), migration up/down/up, the patch engine, filter merging,
   tiles checked against hand-written SQL, injection-as-a-filter-value, undo/redo and 409s, broken-tile degradation, chat edits,
-  share snapshots staying frozen, expiry/revoke, public-slicing limits, the changes diff.
+  share snapshots staying frozen, expiry/revoke, public-slicing limits, the changes diff. P5 added (31 API tests): hand-computed
+  driver fixtures (shares, drill, reconciliation, avg mix/rate sums to the delta, non-additive caveat, filters, no-date and
+  single-period errors, period edges, partial months), the planted retail story end to end through `/ask`, narration guard
+  (invented numbers, unknown claim ids, glued glitches, fallback on LLM error), suggestions answerable by the keyword
+  interpreter on every sample, feedback (server-side snapshot, upsert, validation, SQL validated *and run*, export shape,
+  re-vote re-opens triage), cross-tenant 404s on why/suggestions/feedback, migration 0002 up/down/up; web: feedback bar/panel,
+  WhyView, follow-ups; Playwright: why → claim SQL → 👎 → triage → export download, and a tile Why? with a dashboard filter.
 
 ### Decisions made along the way
 - **LLM provider is Google Gemini** (`google-genai`, `GEMINI_API_KEY`, default model `gemini-3.5-flash-lite` via
@@ -92,6 +130,9 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 ar
 - **Chat edits never emit patches directly.** The model returns flat intents; one deterministic converter builds patches and
   `apply_patches` validates them. `set_tile_filters` from the plan was folded into `set_query`.
 - **Query IR, not SQL, in tiles.** The LLM emits IR; a deterministic compiler produces SQL. Raw SQL is a future escape hatch only.
+- **Why? is deterministic first** (decided in P5): the LLM never writes analysis SQL or computes a number; it only rephrases computed
+  claims, behind a guard that drops any sentence quoting a number the claims don't contain. A change inside the metric's usual
+  swing gets "routine", not an invented story. Feedback snapshots are taken server-side; nothing reaches `evals/` automatically.
 - **No Claude/Anthropic co-author trailers on commits** (user preference; commit as the user only).
 - Branch is `main`. pnpm 12 needs `allowBuilds: esbuild: true` (`apps/web/pnpm-workspace.yaml`) or CI install fails.
 
@@ -104,6 +145,34 @@ because deterministic checks can't see a silently dropped filter. That is the ju
 keyword mode as much.
 Known eval misses: q032 "How is each carrier performing?" is answered with one multi-metric table instead of
 refracting. Keep it as an honest miss; don't tune to it.
+
+### P5 results (2026-12-11)
+**Why? eval** (`evals/why`, 40 seeded synthetic datasets, 28 dev / 12 test; 24 months of orders over 4 categories; a planted shock in
+the last complete month: 1-level, 2-level, no-shock controls and a partial-month trap). Shocks whose planted effect is under 15% of
+the base are tagged *subtle* because the generated month-to-month noise is ≈ 8%: for those the right answer is "routine", never a
+wrong cause.
+
+| split / system | top driver | drill (2-level) | direction | reconciliation | right period | subtle shocks called routine | subtle over-claimed | controls naming a driver |
+|---|---|---|---|---|---|---|---|---|
+| all 40, rules | 18/19 = 94.7% | 7/7 | 100% | 100% | 100% | 61.5% (13 subtle) | 23.1% | 1 of 4 |
+| dev 28, Gemini narration | 10/10 | 100% | 100% | 100% | 100% | 60% (10 subtle) | 20% | 1 of 4 |
+
+Gemini narration was grounded (passed the number guard, not the template fallback) in **24 of 28** dev cases; the other four fell
+back to the template safely (two model output errors before the token limit was raised, two where fewer than two sentences
+survived the guard). The held-out `test` split has **not** been run (reserve for the P6 report).
+**Read these honestly:** data and analysis share an author, so this is a regression gate, not a generalisation claim. The planted
+effect sizes and the 15% "detectable" line were chosen *after* a first run showed 2-level shocks of ~1-8% were indistinguishable
+from noise (the engine said "routine", which was right); thresholds were not tuned to the engine otherwise. The routine threshold
+(change < 1.5 typical swings) trades missed borderline causes (e.g. a 12% drop when the usual swing is 8%) against false causes on
+noise: both error types are visible above. Deeper drills can fit noise on small slices (shown with their shares so users can judge).
+**Regression evals unchanged:** keyword ask baseline dev 25/30 = 83% (verifier precision 0.905), stub 40/40, cleaning
+1.00/1.00/1.00/0.000/10-of-10, edit eval rules 21/22 on dev. Gemini ask/edit evals were not re-run (the ask graph is unchanged
+apart from the why routing).
+**Live Gemini check:** "Why did revenue drop last month?" on the retail sample → total amount −22,923 (−14.6%), West 114% of the
+change, West / Enterprise 107%, verified, Gemini-worded and guard-checked. "what drove the change in average amount?" → "routine"
+(the −4.8% is inside the usual ±5% swing), no cause named.
+**Browser check:** the M5 flow passes in Chromium; screenshots reviewed in light, dark and a 390 px viewport (this led to red/green
+contribution bars so a drop doesn't look green, and removing a glyph that rendered as "@").
 
 ### P4 results (2026-12-11)
 **Chat-edit eval** (`evals/dashboard_edits`, 34 cases over `sales`/`logistics` boards: chart type, remove, rename, filter, grain,
@@ -172,6 +241,16 @@ didn't generate: collect a few real exports before trusting these numbers.
     the settings panel) and rules can't resolve a chart by name (Gemini can). Grid drag/resize is pointer-only (settings panel is the
     keyboard path). `Dashboard` ↔ `dataset` is one-to-one: deleting a dataset isn't built, so nothing cascades yet. The e2e test runs
     in keyword mode only. The share-link token is in the URL path, so it appears in access logs: treat links like passwords.
+13. **P5 limits.** Periods are calendar buckets (week/month/quarter/year); no fiscal calendars, no days-in-period normalisation (Feb vs Jan
+    is a real 10% swing in sums), no comparison to the same period last year. The Why? button on a chart can't yet take a clicked point
+    (the API accepts `point`; the UI uses the last complete period; so a time-series answer is explained at its latest period). One
+    metric at a time (the first in the IR); ratio/derived metrics don't exist yet. At most 8 categories of ≤ 50 values are examined;
+    interactions beyond two levels are not searched. Drills and the "outside the main driver" step can fit noise on small slices
+    (their shares are shown); the significance check needs ≥ 7 complete periods of history and is skipped otherwise (drivers are
+    then named without a significance statement). `why` routing is a regex (`why`, "what drove/caused/explains", "root cause"), so
+    phrasings like "How come sales are down?" are not recognised. The Why LLM narration shares the model with interpretation (cost per
+    answer not measured; narration adds one call). Feedback has no rate limit, and 👍/👎 on a refraction card isn't offered (only on
+    finished answers / why results). Suggestions run a handful of cheap queries per dataset view (cached 60 s client-side only).
 10. DuckDB views read Parquet lazily, so the sandbox uses `allowed_paths` with `enable_external_access=false`; keep that
     invariant when adding datasets/versions (every readable file must be in the allowlist).
 
@@ -195,6 +274,9 @@ cd evals && uv run --project ../apps/api python make_datasets.py    # once
 cd evals && uv run --project ../apps/api python run.py --system systems:rules      # keyword baseline
 cd evals && uv run --project ../apps/api python run.py --system systems:pipeline   # Gemini path (needs key)
 uv run --project apps/api python evals/dashboard_edits/run_edits.py --system rules     # chat-edit eval (add --system pipeline for Gemini)
+uv run --project apps/api python evals/why/run_why.py --system rules --split dev        # Why? driver eval (pipeline = Gemini narration)
+# feedback -> evals: Feedback tab -> Accept -> "Export accepted for evals" (or GET /api/feedback/export), review the JSON,
+# then copy the cases you trust into evals/questions.json by hand (they arrive as split "dev"; the held-out split stays yours)
 ```
 Spec changes: edit `apps/api/src/refract/spec/dashboard.py`, then
 `cd apps/api && uv run python -m refract.spec.export_schema` (CI fails on schema drift) and mirror in `apps/web/src/lib/spec.ts`.
@@ -289,12 +371,11 @@ Hosting in P7 is still Fly.io + Cloudflare R2 + Vercel; Neon is no longer needed
 - **Refresh:** new upload → recipe replay → dashboard refresh with a "what changed" diff banner.
 - **Acceptance (M4):** ask → pin → filter → share flow works end to end; e2e Playwright test. **Met** (DuckDB-WASM was cut, as the cut line allows; cross-filtering is server-side).
 
-### P5 — "Why?" + suggestions (~1 week)
-- **Why? button** on a metric: deterministic contribution/driver analysis across dimensions
-  ("−12%: 70% from West / Enterprise"), narrated by the LLM; each claim links to its query.
-- **Suggested questions** from the profile (basic version exists in `web/src/lib/suggest.ts`); make smarter.
-- **👍/👎 + "what's wrong?"** on every answer card → stored feedback → candidate eval cases after manual triage.
-- **Acceptance (M5):** "why did revenue drop?" demo; feedback captured and exportable to evals.
+### P5 — "Why?" + suggestions + feedback (DONE; kept for reference)
+- **Why? button** on a metric: deterministic contribution/driver analysis across dimensions, narrated by the LLM; each claim links to its query.
+- **Suggested questions** from the profile; **👍/👎 + "what's wrong?"** on every answer → stored feedback → candidate eval cases after manual triage.
+- **Acceptance (M5):** "why did revenue drop?" demo; feedback captured and exportable to evals. **Met** (the Why narration kept its cut-line
+  status: the drivers table never depends on the LLM).
 
 ### P6 — Hardening (~1 week)
 - **Auth + tenancy:** decide provider (open question), scope every query/dataset by `workspace_id`, share-link expiry.
@@ -331,10 +412,12 @@ edits), (4) share links. **Never cut:** evals, the verifier, the sandbox, refrac
 Out of scope for v1: streaming data, multi-source joins, SSO, row-level security, scheduled emails, mobile app, ECharts, pie charts.
 
 ## 6. Open questions
-- Next phase is P5 ("Why?" + suggestions + feedback). **Owner action still needed:** create the Supabase project (P4 prerequisites step 1) and do a
+- Next phase is P6 (hardening). **Owner action still needed:** create the Supabase project (P4 prerequisites step 1) and do a
   manual sign-in pass; until then the app runs in dev mode.
 - **Database decision (owner):** develop on the default local SQLite file with the sample/mock datasets until the last phase (P7); switch to Postgres then by setting `REFRACT_DATABASE_URL` (no code change; CI already runs the suite on Postgres). A host Postgres on :5432 with different credentials breaks a Postgres URL, so leave it unset until then.
-- Check the new CI (Postgres service, `alembic check`, e2e job) on GitHub.
+- Check the new CI (Postgres service, `alembic check`, e2e job, why eval step) on GitHub; the Why eval step runs ~40 s.
+- Run the held-out `test` splits (ask, edits, why) for the P6 report, and decide whether the Why routine threshold (1.5 typical swings) and
+  10% suggestion threshold feel right on real data.
 - Re-run the Gemini edit eval to get a clean 22/22 (or the true number) once the free-tier quota resets; then consider whether dashboard-edit
   and ask interpretation can share the cheaper "fast" model.
 - ~~Auth provider~~ Decided: Supabase Auth.

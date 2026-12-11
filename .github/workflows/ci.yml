@@ -52,6 +52,9 @@ jobs:
       - name: Dashboard chat-edit eval (rules, no LLM)
         working-directory: .
         run: uv run --project apps/api python evals/dashboard_edits/run_edits.py --system rules --split dev --min-accuracy 0.85
+      - name: Why? driver eval (deterministic, no LLM)
+        working-directory: .
+        run: uv run --project apps/api python evals/why/run_why.py --system rules --split dev --min-top 0.8
 
   web:
     runs-on: ubuntu-latest

@@ -11,7 +11,7 @@ from ..dashboards import edit as edit_mod
 from ..dashboards import query as query_mod
 from ..dashboards import share as share_mod
 from ..dashboards import store as dash
-from ..dashboards.filters import CrossFilter, FilterError
+from ..dashboards.filters import CrossFilter, FilterError, merge_filters
 from ..data import store as datasets
 from ..data.compiler import CompileError
 from ..sandbox.executor import SQLValidationError
@@ -117,6 +117,31 @@ def _evaluate(ws: str, dash_id: str, body: QueryBody) -> dict:
 @router.post("/dashboards/{dash_id}/query")
 async def query_dashboard(dash_id: str, body: QueryBody, p: Principal = Depends(principal)) -> dict:
     return await asyncio.to_thread(_guard, _evaluate, p.workspace_id, dash_id, body)
+
+
+class TileWhyBody(QueryBody):
+    point: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}")
+
+
+@router.post("/dashboards/{dash_id}/tiles/{tile_id}/why", status_code=202)
+async def tile_why(dash_id: str, tile_id: str, body: TileWhyBody, p: Principal = Depends(principal)) -> dict:
+    """Explain a tile's metric with the dashboard's current filters merged in (the same merge the tile itself ran)."""
+    from . import routes  # local import: routes imports analysis, which must not import this module
+
+    def prepare():
+        d = dash.get(p.workspace_id, dash_id)
+        tile = next((t for t in d.spec.tiles if t.id == tile_id), None)
+        if tile is None:
+            raise datasets.NotFound("tile not found")
+        ds = datasets.get(p.workspace_id, d.dataset_id)
+        if ds is None:
+            raise datasets.NotFound("dataset not found")
+        ir, _ = merge_filters(tile.query, d.spec, body.filters, ds.semantic, body.cross, tile.id)
+        return ds, ir, tile.question or tile.chart.title
+
+    ds, ir, q = await asyncio.to_thread(_guard, prepare)
+    wb = routes.WhyBody(ir=ir, point=body.point)
+    return {"run_id": routes.start_why(p.workspace_id, ds, wb, question=f"Why did {q.lower()} change?" if q else None)}
 
 
 def _values(ws: str, dash_id: str, field: str) -> dict:

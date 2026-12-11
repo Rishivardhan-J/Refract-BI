@@ -11,6 +11,8 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from ..analysis.drivers import is_why_question
+from ..analysis.run import run_why
 from ..data.charts import choose_chart, choose_generic_chart
 from ..data.compiler import Compiled, CompileError, compile_ir
 from ..data.store import Dataset, parquet_path
@@ -255,6 +257,9 @@ def run_ask(ds: Dataset, run: Run, seeded: Interpretation | None = None) -> None
     """Execute the graph, guaranteeing the run always terminates with a terminal event.
     `seeded` skips interpretation (used when the user picked one reading in the refraction view)."""
     try:
+        if seeded is None and is_why_question(run.question):  # "why did revenue drop?" -> driver analysis
+            run_why(ds, run)
+            return
         init: State = {"question": run.question}
         if seeded is not None:
             init["interp"] = seeded
