@@ -24,4 +24,27 @@ def sales() -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-SAMPLES = {"sales": sales}
+def logistics() -> pl.DataFrame:
+    rng = random.Random(7)
+    carriers = ["FastShip", "BlueLine", "OceanX", "SkyHaul"]
+    origins = ["Northeast", "Southeast", "Midwest", "West", "Southwest"]
+    statuses = ["Delivered", "Delivered", "Delivered", "In Transit", "Delayed", "Returned"]
+    start = date(2024, 1, 1)
+    rows = []
+    for i in range(1500):
+        status = rng.choice(statuses)
+        rows.append({
+            "shipment_id": i + 1,
+            "ship_date": start + timedelta(days=rng.randrange(0, 730)),
+            "carrier": rng.choice(carriers),
+            "origin_region": rng.choice(origins),
+            "status": status,
+            "weight_kg": round(rng.uniform(1, 400), 1),
+            "distance_km": rng.randint(50, 4000),
+            "cost": round(rng.uniform(20, 1800), 2),
+            "delay_days": rng.randint(1, 12) if status == "Delayed" else 0,
+        })
+    return pl.DataFrame(rows)
+
+
+SAMPLES = {"sales": sales, "logistics": logistics}

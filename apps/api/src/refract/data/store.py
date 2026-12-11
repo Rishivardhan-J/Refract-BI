@@ -1,5 +1,6 @@
 """File-backed dataset store (P1). Postgres metadata + object storage arrive with auth."""
 import json
+import threading
 import uuid
 from pathlib import Path
 
@@ -76,8 +77,26 @@ def list_all() -> list[Dataset]:
     return out
 
 
+_SAVE_LOCK = threading.Lock()
+
+
 def save(ds: Dataset) -> None:
-    (parquet_path(ds.id).parent / "meta.json").write_text(ds.model_dump_json(indent=2))
+    f = parquet_path(ds.id).parent / "meta.json"
+    with _SAVE_LOCK:  # write-then-rename so a concurrent reader never sees a half-written file
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(ds.model_dump_json(indent=2))
+        tmp.replace(f)
+
+
+def remember_choice(ds_id: str, question: str, ir, mark_hint: str | None, term: str | None) -> Dataset | None:
+    """Re-read, record the user's refraction choice in the semantic layer, and persist (atomic per process)."""
+    with _SAVE_LOCK:
+        ds = get(ds_id)
+        if ds is None:
+            return None
+        ds.semantic.remember(question, ir, mark_hint, term)
+    save(ds)
+    return ds
 
 
 __all__ = [
@@ -88,5 +107,6 @@ __all__ = [
     "json",
     "list_all",
     "parquet_path",
+    "remember_choice",
     "save",
 ]

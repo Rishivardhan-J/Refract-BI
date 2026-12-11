@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { startAsk, streamRun, type Dataset } from "../lib/api";
-import { useApp } from "../lib/store";
+import { chooseReading, startAsk, streamRun, type Dataset } from "../lib/api";
+import { applyEvent, useApp, type Turn } from "../lib/store";
 import { suggestQuestions } from "../lib/suggest";
 import { AnswerCard } from "./AnswerCard";
 
@@ -11,6 +11,10 @@ export function AskPanel({ ds }: { ds: Dataset }) {
   const closers = useRef<(() => void)[]>([]);
   useEffect(() => () => closers.current.forEach((c) => c()), []);
 
+  function follow(turnId: string, runId: string) {
+    closers.current.push(streamRun(runId, (e) => patchTurn(turnId, (t) => applyEvent(t, e))));
+  }
+
   async function ask(question: string) {
     const text = question.trim();
     if (text.length < 2) return;
@@ -18,19 +22,19 @@ export function AskPanel({ ds }: { ds: Dataset }) {
     setQ("");
     try {
       const { run_id } = await startAsk(ds.id, text);
-      addTurn({ id: run_id, question: text, steps: [], status: "running" });
-      closers.current.push(
-        streamRun(run_id, (e) => {
-          if (e.type === "step")
-            patchTurn(run_id, (t) => {
-              const steps = t.steps.filter((s) => s.name !== e.data.name);
-              return { steps: [...steps, e.data] };
-            });
-          else if (e.type === "answer") patchTurn(run_id, { status: "done", answer: e.data });
-          else if (e.type === "clarify") patchTurn(run_id, { status: "clarify", message: e.data.message });
-          else patchTurn(run_id, { status: "error", message: e.data.message });
-        }),
-      );
+      addTurn({ id: run_id, runId: run_id, question: text, steps: [], status: "running" });
+      follow(run_id, run_id);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+
+  async function choose(turn: Turn, index: number) {
+    setErr(null);
+    try {
+      const { run_id } = await chooseReading(turn.runId, index);
+      patchTurn(turn.id, { runId: run_id, status: "running", steps: [], refraction: undefined });
+      follow(turn.id, run_id);
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -53,7 +57,7 @@ export function AskPanel({ ds }: { ds: Dataset }) {
           ))}
         </div>
       )}
-      <div className="space-y-3">{turns.map((t) => <AnswerCard key={t.id} turn={t} />)}</div>
+      <div className="space-y-3">{turns.map((t) => <AnswerCard key={t.id} turn={t} onChoose={(i) => choose(t, i)} />)}</div>
     </section>
   );
 }

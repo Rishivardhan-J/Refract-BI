@@ -12,17 +12,24 @@ export interface Dataset {
 }
 export interface DatasetSummary { id: string; name: string; rows: number; columns: number }
 export interface ChartSpec { mark: string; x?: string; y?: string; color?: string; title?: string }
+export interface Check { name: string; status: "pass" | "warn" | "fail" | "skip"; detail: string }
+export interface Verification { status: "verified" | "caveat" | "unverified"; reason: string; checks?: Check[] }
 export interface Answer {
   question: string; title: string; chart: ChartSpec; sql: string; explanation: string[];
   assumptions: string[]; confidence: number; source: string; columns: string[]; rows: unknown[][];
   truncated: boolean; timings: Record<string, number>;
-  verification: { status: "verified" | "caveat" | "unverified"; reason: string };
+  verification: Verification; custom_sql?: boolean; repairs?: number;
 }
+export interface RefractOption {
+  label: string; chart: ChartSpec; columns: string[]; rows: unknown[][]; explanation: string[]; assumptions: string[];
+}
+export interface Refraction { question: string; term: string | null; options: RefractOption[] }
 export interface StepEvent { name: string; status: string; label: string }
 export type RunEvent =
   | { type: "step"; data: StepEvent }
   | { type: "answer"; data: Answer }
   | { type: "clarify"; data: { message: string } }
+  | { type: "refract"; data: Refraction }
   | { type: "error"; data: { message: string } };
 
 async function json<T>(r: Response): Promise<T> {
@@ -48,11 +55,16 @@ export const startAsk = (id: string, question: string) =>
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }),
   }).then((r) => json<{ run_id: string }>(r));
 
+export const chooseReading = (runId: string, index: number) =>
+  fetch(`/api/runs/${runId}/choose`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ index }),
+  }).then((r) => json<{ run_id: string }>(r));
+
 /** Subscribe to a run. EventSource auto-reconnects with Last-Event-ID, so streams resume. */
 export function streamRun(runId: string, onEvent: (e: RunEvent) => void): () => void {
   const es = new EventSource(`/api/runs/${runId}/events`);
-  const terminal = new Set(["answer", "clarify", "error"]);
-  for (const type of ["step", "answer", "clarify", "error"] as const) {
+  const terminal = new Set(["answer", "clarify", "refract", "error"]);
+  for (const type of ["step", "answer", "clarify", "refract", "error"] as const) {
     es.addEventListener(type, (m) => {
       onEvent({ type, data: JSON.parse((m as MessageEvent).data) } as RunEvent);
       if (terminal.has(type)) es.close();

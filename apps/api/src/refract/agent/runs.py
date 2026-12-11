@@ -7,6 +7,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+TERMINAL = ("answer", "clarify", "refract", "error")
+
 
 @dataclass
 class Event:
@@ -22,13 +24,15 @@ class Run:
     question: str
     events: list[Event] = field(default_factory=list)
     done: bool = False
+    candidates: list[dict[str, Any]] = field(default_factory=list)  # set when the run ends in refraction
+    ambiguous_term: str | None = None
     created: float = field(default_factory=time.time)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def emit(self, type_: str, **data: Any) -> None:
         with self._lock:
             self.events.append(Event(len(self.events) + 1, type_, data))
-            if type_ in ("answer", "clarify", "error"):
+            if type_ in TERMINAL:
                 self.done = True
 
     def since(self, last_id: int) -> list[Event]:

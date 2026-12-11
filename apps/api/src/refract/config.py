@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     query_row_limit: int = 10_000
     duckdb_memory_limit: str = "1GB"
     max_upload_mb: int = 50
-    llm_model: str = "gemini-2.5-flash"  # override with REFRACT_LLM_MODEL
+    llm_model: str = "gemini-3.5-flash-lite"  # override with REFRACT_LLM_MODEL
     llm_enabled: bool = True  # still requires GEMINI_API_KEY
 
 

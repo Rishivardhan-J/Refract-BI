@@ -110,7 +110,8 @@ def test_gemini_interpreter_parses_structured_output(layer, monkeypatch):
         filters=[I.LLMFilter(field="product", op="eq", value=["Widget"]),
                  I.LLMFilter(field="order_date", op="between", value=["2024-01-01", "2024-12-31"])],
         sort_by="total_amount", sort_dir="desc", time_grain=None, limit=5, chart_hint="bar",
-        confidence=0.9, clarification=None, assumptions=["revenue = total amount"])
+        confidence=0.9, clarification=None, assumptions=["revenue = total amount"], label="Revenue by region",
+        ambiguity=0.0, ambiguous_term=None, alternatives=[], custom_sql=None)
 
     class FakeModels:
         def generate_content(self, **kw):
@@ -131,7 +132,7 @@ def test_gemini_failure_degrades_to_rules(monkeypatch):
     monkeypatch.setattr(I, "llm_available", lambda: True)
 
     class Boom:
-        def interpret(self, *a):
+        def interpret(self, *a, **k):
             raise RuntimeError("quota")
 
     monkeypatch.setattr(I, "GeminiInterpreter", Boom)

@@ -2,7 +2,7 @@
 
 *One question in. Every view out.* — an AI-native BI tool: upload a CSV, ask in plain language, get verified charts and dashboards.
 
-Status: **P0 Foundations** and **P1 Ask** complete (see `docs/PLAN_v2.md` for the roadmap; v1 plan PDF is the original).
+Status: **P0 Foundations**, **P1 Ask** and **P2 Refraction + verification** complete (see `docs/PLAN_v2.md` for the roadmap; v1 plan PDF is the original).
 
 ## Layout
 
@@ -32,7 +32,7 @@ uv run uvicorn refract.api.app:app --reload --port 8000
 cd apps/web && pnpm install && pnpm dev      # http://localhost:5173
 
 # Evals (M0: runs against a stub that answers with reference SQL)
-cd apps/api && uv run python ../../evals/make_datasets.py && uv run python ../../evals/run.py
+cd apps/api && uv run python ../../evals/make_datasets.py && uv run python ../../evals/run.py --split all
 
 # Regenerate spec artifacts after editing apps/api/src/refract/spec/dashboard.py
 cd apps/api && uv run python -m refract.spec.export_schema
@@ -52,21 +52,30 @@ docker compose up --build
 ## How a question flows (P1)
 
 `upload → Parquet → profile → inferred semantic layer` then per question:
-`interpret (Gemini structured output, or keyword fallback) → compile IR to SQL → validate → sandboxed DuckDB → chart rules → answer card`.
+`interpret (Gemini structured output, or keyword fallback) → [refract if ambiguous] → compile IR to SQL → validate →
+sandboxed DuckDB → verify → chart rules → answer card`, with up to 2 automatic repairs on failure.
+
+**Refraction:** when a question has several reasonable readings (e.g. "average by region": amount or quantity?) the
+app shows 2–3 small previews side by side; your pick is remembered and not asked again.
+**Verification:** every answer is re-checked (group totals reconcile to the overall total, values are within what
+the data allows, no silent truncation, optional LLM judge) and badged Verified / Caveat / Unverified with the reason.
+**Custom SQL:** for questions the typed IR can't express (windows, ranking within groups) the model may write SQL; it
+goes through the same sandbox validator and is badged "Custom SQL" (never better than Caveat).
 Progress streams over SSE (`/api/runs/{id}/events`, resumable via `Last-Event-ID`).
 
 **LLM mode:** set `GEMINI_API_KEY` before starting the API (get one at https://aistudio.google.com/apikey).
 Without it the app runs in keyword mode; the UI header shows which mode is active. The model is
-`REFRACT_LLM_MODEL` (default `gemini-2.5-flash`; change it if Google has retired or renamed it).
+`REFRACT_LLM_MODEL` (default `gemini-3.5-flash-lite`; change it if Google has retired or renamed it).
 
-**Baseline eval (keyword mode):** `cd evals && uv run --project ../apps/api python run.py --system systems:rules` → 5/6.
-Use `--system systems:pipeline` to score the LLM path.
+**Evals:** `cd evals && uv run --project ../apps/api python run.py --system systems:rules` (keyword baseline, dev split) or
+`--system systems:pipeline` (Gemini; needs a key). `--split test` is the held-out set: use it for milestone reports only.
+Latest dev results are in `docs/ROADMAP.md`.
 
 ## Known limits (P1)
 
-Datasets and runs are file/memory backed (Postgres + checkpointing land with auth); no auth yet; verification badges
-show "Unverified" until P2; no cleaning, dashboards or multi-turn refinement yet.
+Datasets and runs are file/memory backed (Postgres + checkpointing land with auth); no auth yet; no cleaning,
+dashboards or multi-turn refinement yet. Answers take ~6 s (p50) with Gemini because verification adds an LLM call.
 
-## Next (P2)
+## Next (P3)
 
-Refraction (multiple interpretations), the verifier and badges, repair loop, raw-SQL escape hatch.
+Cleaning recipes: typed ops, reviewed and reversible, replayed on re-upload.

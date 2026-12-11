@@ -1,4 +1,6 @@
 """Deterministic chart selection and titles. The LLM may hint a mark; rules validate it."""
+import re
+
 from ..spec import ChartSpec, QueryIR
 from .semantic import SemanticLayer
 
@@ -26,12 +28,23 @@ def choose_chart(ir: QueryIR, layer: SemanticLayer, n_rows: int, hint: str | Non
     return ChartSpec(mark="table", title=title)
 
 
+def choose_generic_chart(columns: list[str], rows: list[list], title: str = "Custom query") -> ChartSpec:
+    """Chart for results with no IR (custom SQL): a KPI for one numeric cell, otherwise a table."""
+    ident = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    if len(columns) == 1 and len(rows) == 1 and ident.match(columns[0]) \
+            and isinstance(rows[0][0], (int, float)) and not isinstance(rows[0][0], bool):
+        return ChartSpec(mark="kpi", y=columns[0], title=title)
+    return ChartSpec(mark="table", title=title)
+
+
 def _title(ir: QueryIR, layer: SemanticLayer) -> str:
     ms = [layer.metric(m).label if layer.metric(m) else m for m in ir.metrics]
-    ds = [layer.dimension(d).label if layer.dimension(d) else d for d in ir.dimensions]
+    ds = []
+    for d in ir.dimensions:
+        dim = layer.dimension(d)
+        label = dim.label if dim else d
+        ds.append(f"{label} ({ir.time_grain})" if ir.time_grain and dim and dim.kind == "temporal" else label)
     t = " and ".join(ms)
     if ds:
         t += " by " + ", ".join(ds)
-    if ir.time_grain and any((layer.dimension(d) and layer.dimension(d).kind == "temporal") for d in ir.dimensions):
-        t = t.replace(" by ", f" by {ir.time_grain}: ", 1) if False else t
     return t[:120]

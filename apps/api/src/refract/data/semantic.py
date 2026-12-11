@@ -1,8 +1,10 @@
 """Semantic layer: named metrics and dimensions over a dataset. Inferred, then user-confirmable."""
+import re
 from typing import Literal
 
 from pydantic import BaseModel
 
+from ..spec import QueryIR
 from .profile import DatasetProfile
 
 Agg = Literal["sum", "avg", "count", "min", "max", "count_distinct"]
@@ -23,18 +25,53 @@ class Dimension(BaseModel):
     sample_values: list[str] = []
 
 
+MAX_RESOLVED = 200
+
+
+def normalize_question(q: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", q.lower()))
+
+
+class Resolved(BaseModel):
+    """An interpretation the user picked in the refraction view; replayed for the same question."""
+
+    question: str  # normalized
+    ir: QueryIR
+    mark_hint: str | None = None
+
+
 class SemanticLayer(BaseModel):
     table: str
     time_column: str | None = None
     metrics: list[Metric]
     dimensions: list[Dimension]
     confirmed: bool = False
+    resolved: list[Resolved] = []
 
     def metric(self, name: str) -> Metric | None:
         return next((m for m in self.metrics if m.name == name), None)
 
     def dimension(self, name: str) -> Dimension | None:
         return next((d for d in self.dimensions if d.name == name), None)
+
+    def lookup(self, question: str) -> Resolved | None:
+        key = normalize_question(question)
+        return next((r for r in self.resolved if r.question == key), None)
+
+    def remember(self, question: str, ir: QueryIR, mark_hint: str | None = None,
+                 term: str | None = None) -> None:
+        """Persist a user's choice. If the ambiguous `term` is known, make it a lead synonym of the
+        chosen metric and drop it from the others, so similar questions resolve the same way."""
+        key = normalize_question(question)
+        self.resolved = [r for r in self.resolved if r.question != key]
+        self.resolved.append(Resolved(question=key, ir=ir, mark_hint=mark_hint))
+        del self.resolved[:-MAX_RESOLVED]
+        t = (term or "").strip().lower()
+        if t and ir.metrics:
+            for m in self.metrics:
+                m.synonyms = [x for x in m.synonyms if x.lower() != t]
+                if m.name == ir.metrics[0]:
+                    m.synonyms.insert(0, t)
 
 
 def _label(col: str) -> str:

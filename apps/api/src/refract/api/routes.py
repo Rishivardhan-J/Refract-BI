@@ -11,11 +11,11 @@ from sse_starlette.sse import EventSourceResponse
 from .. import __version__
 from ..agent import runs
 from ..agent.graph import run_ask
-from ..agent.interpreter import llm_available
+from ..agent.interpreter import Interpretation, llm_available
 from ..data import store
 from ..data.ingest import IngestError
 from ..samples import SAMPLES
-from ..spec import DashboardSpec
+from ..spec import DashboardSpec, QueryIR
 
 router = APIRouter()
 
@@ -88,6 +88,33 @@ async def ask(ds_id: str, body: AskBody) -> dict[str, str]:
     run = runs.create(ds_id, body.question.strip())
     asyncio.get_running_loop().run_in_executor(None, run_ask, ds, run)
     return {"run_id": run.id}
+
+
+class ChooseBody(BaseModel):
+    index: int = Field(ge=0, le=2)
+
+
+@router.post("/runs/{run_id}/choose", status_code=202)
+async def choose_reading(run_id: str, body: ChooseBody) -> dict[str, str]:
+    """The user picked one reading from the refraction view: remember it and answer with it."""
+    run = runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if not run.candidates:
+        raise HTTPException(status_code=409, detail="this run has no readings to choose from")
+    if body.index >= len(run.candidates):
+        raise HTTPException(status_code=422, detail="no such reading")
+    cand = run.candidates[body.index]
+    ir = QueryIR.model_validate(cand["ir"])
+    ds = store.remember_choice(run.dataset_id, run.question, ir, cand.get("mark_hint"), run.ambiguous_term)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="dataset not found")
+    seeded = Interpretation(
+        ir=ir, mark_hint=cand.get("mark_hint"), confidence=1.0, source="you chose", label=cand["label"],
+        assumptions=[f"You chose: {cand['label']}", *cand.get("assumptions", [])])
+    new = runs.create(ds.id, run.question)
+    asyncio.get_running_loop().run_in_executor(None, run_ask, ds, new, seeded)
+    return {"run_id": new.id}
 
 
 @router.get("/runs/{run_id}/events")

@@ -15,7 +15,7 @@ export function DataSource() {
     qc.invalidateQueries({ queryKey: ["datasets"] });
   };
   const upload = useMutation({ mutationFn: uploadDataset, onSuccess: onDone });
-  const sample = useMutation({ mutationFn: () => loadSample("sales"), onSuccess: onDone });
+  const sample = useMutation({ mutationFn: loadSample, onSuccess: onDone });
   const open = useMutation({ mutationFn: getDataset, onSuccess: (d) => setDataset(d) });
   const busy = upload.isPending || sample.isPending;
   const err = (upload.error ?? sample.error ?? open.error) as Error | null;
@@ -36,10 +36,12 @@ export function DataSource() {
             className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg disabled:opacity-50">
             {upload.isPending ? "Profiling…" : "Choose file"}
           </button>
-          <button disabled={busy} onClick={() => sample.mutate()}
-            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-2 disabled:opacity-50">
-            {sample.isPending ? "Loading…" : "Use sample data"}
-          </button>
+          {["sales", "logistics"].map((name) => (
+            <button key={name} disabled={busy} onClick={() => sample.mutate(name)}
+              className="rounded-md border border-border px-3 py-1.5 text-sm capitalize hover:bg-surface-2 disabled:opacity-50">
+              {sample.isPending && sample.variables === name ? "Loading…" : `Sample: ${name}`}
+            </button>
+          ))}
         </div>
       </div>
       {err && <p role="alert" className="mt-2 text-sm text-danger">{err.message}</p>}

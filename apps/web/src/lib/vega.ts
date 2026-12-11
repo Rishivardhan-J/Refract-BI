@@ -6,7 +6,7 @@ function css(name: string, fallback: string): string {
 }
 
 /** Compile an answer's chart spec + rows to Vega-Lite, themed from CSS variables. */
-export function toVegaLite(a: Answer): Record<string, unknown> | null {
+export function toVegaLite(a: Pick<Answer, "chart" | "columns" | "rows">, height = 260): Record<string, unknown> | null {
   const { chart, columns, rows } = a;
   if (!["bar", "line", "area"].includes(chart.mark) || !chart.x || !chart.y) return null;
   const values = rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]])));
@@ -20,7 +20,7 @@ export function toVegaLite(a: Answer): Record<string, unknown> | null {
   return {
     $schema: "https://vega.github.io/schema/vega-lite/v5.json",
     data: { values },
-    width: "container", height: 260, background: "transparent",
+    width: "container", height, background: "transparent",
     mark,
     encoding: {
       x: { field: chart.x, type: xType, title: null, ...(xType === "nominal" ? { sort: null } : {}) },
