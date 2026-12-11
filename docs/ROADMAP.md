@@ -5,6 +5,23 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 
 ---
 
+## 0. Start here (for a new chat)
+- **Where we are:** P0-P5 done, all on `main`. **Next: P6 Hardening** (section 3), then P7 Launch. This file is the source of truth for
+  status; `docs/PLAN_v2.md` has strategy; `README.md` is the user-facing description.
+- **First moves in a new session:** read sections 1, 3 (P6) and 6; run the checks in section 2; check the latest GitHub Actions run
+  (`gh run list`); confirm the dev environment still works (`./run-dev.sh`, header shows "Gemini on" with a key in `apps/api/.env`).
+- **Working agreements:** commit as the user only (no Claude/Anthropic co-author trailers); ask before pushing unless told to;
+  deterministic code first, LLM only to select/phrase; every phase ends with tests, an eval where it applies, a browser check in
+  light/dark/390 px, and an honest results section here; don't tune to the eval set; held-out `test` splits are for the P6 report only.
+- **Conventions worth knowing:** icons are inline SVG (`ThumbIcon`, tile icons in `Canvas.tsx`), no emoji in the UI; keyword mode
+  (no LLM key) must keep working everywhere; feedback never writes into `evals/` by itself; spec changes need the schema export
+  (section 2); SQLite by default locally, Postgres in CI/production.
+- **Owner-only items still open:** create the Supabase project and do a sign-in pass (debt #2); decide hosting/budget for P7.
+- **Suggested P6 order:** (1) sandbox/prompt-injection review incl. column names, (2) rate limits + per-run token/cost budgets
+  (incl. public share endpoints and feedback), (3) PII flagging and "don't send samples to LLM", (4) durable runs / LangGraph Postgres
+  checkpointer, upload expiry + deletion + GC of old versions, share snapshots and `.stage/` dirs, (5) load test (Locust, 1M rows),
+  (6) accessibility pass, (7) held-out eval run for all four evals (ask, edits, cleaning, why) and the report.
+
 ## 1. Current status
 
 | Phase | State | Milestone |
@@ -18,7 +35,7 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 | P6 Hardening | **Next** | |
 | P7 Launch | Not started | |
 
-Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). P4 is committed and pushed (see git log). **P5 is implemented and verified locally but not committed** at the time of writing. CI was rewritten (Postgres service, migration check, edit eval, new `e2e` job) and had not run on GitHub when this was written: check the first run.
+Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). P4 (`1214059`) and **P5 (`e99f033`) are committed and pushed to `main`**. CI has not been checked on GitHub for P4 or P5 (new Postgres service, migration check, e2e job, why eval step): look at the first runs. CI was rewritten (Postgres service, migration check, edit eval, new `e2e` job) and had not run on GitHub when this was written: check the first run.
 
 ### What exists
 - **API** (`apps/api`, FastAPI, Python 3.12, uv): dashboard spec + Query IR (Pydantic), sandboxed DuckDB executor with
