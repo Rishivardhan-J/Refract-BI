@@ -1,14 +1,16 @@
 # Refract BI — Roadmap and Status
 
 Reference file for the remaining phases. Strategy and rationale live in `docs/PLAN_v2.md`; the original plan is the PDF
-in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-12 (after P6).
+in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-12 (after P6; P6 CI green on `a2530ce`).
 
 ---
 
 ## 0. Start here (for a new chat)
-- **Where we are:** P0-P6 done, all on `main`. **Next: P7 Launch** (section 3). This file is the source of truth for
+- **Where we are:** P0-P6 done, all on `main`, CI green. **Next: P7 Launch, the final phase, split in two (section 3):**
+  **P7a = UI/UX and usability polish on the local SQLite + sample/mock data (do this first); P7b = go live (real database, Supabase auth,
+  hosting).** Owner decision (2026-12-12): **the real database and Supabase stay out until P7a is finished.** This file is the source of truth for
   status; `docs/PLAN_v2.md` has strategy; `docs/SECURITY.md` is the security/privacy reference; `README.md` is the user-facing description.
-- **First moves in a new session:** read sections 1, 3 (P7), 6 and the P6 results; run the checks in section 2; check the latest
+- **First moves in a new session:** read sections 1, 3 (P7a first), 6 and the P6 results; run the checks in section 2; check the latest
   GitHub Actions run (`gh run list`); confirm the dev environment still works (`./run-dev.sh`, header shows "Gemini on" with a key in
   `apps/api/.env`).
 - **Working agreements:** commit as the user only (no Claude/Anthropic co-author trailers); ask before pushing unless told to;
@@ -17,8 +19,9 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 - **Conventions worth knowing:** icons are inline SVG (`ThumbIcon`, tile icons in `Canvas.tsx`), no emoji in the UI; keyword mode
   (no LLM key) must keep working everywhere; feedback never writes into `evals/` by itself; spec changes need the schema export
   (section 2); SQLite by default locally, Postgres in CI/production.
-- **Owner-only items still open:** create the Supabase project and do a sign-in pass (debt #2); decide hosting/budget for P7; confirm the
-  Gemini price per million tokens (config defaults are estimates, see P6 results) so the cost figures are real.
+- **Owner-only items, now parked until P7a is done (owner decision):** create the Supabase project and do a sign-in pass (debt #2); choose
+  the real Postgres; decide hosting/budget; confirm the Gemini price per million tokens (config defaults are estimates, see P6 results).
+  Until then: SQLite file + sample datasets + dev auth. Do not set `REFRACT_DATABASE_URL`, and do not spend effort on Supabase/hosting in P7a.
 - **Held-out splits have now been used once** (P6). Further runs are no longer clean measurements of generalisation for the things fixed
   after seeing them (see P6 results); grow the test splits before quoting numbers in P7.
 
@@ -33,7 +36,8 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 | P4 Dashboards | Done | M4: ask → pin → filter → edit → share works end to end in a real browser (Playwright); durable Postgres storage and JWT auth under it |
 | P5 Why? + suggestions + feedback | Done | M5: "why did revenue drop?" names West / Enterprise with the query behind every claim; 👍/👎 captured, triaged and exported as eval cases (Playwright) |
 | P6 Hardening | Done | M6: sandbox in killable worker processes + allowlist validator; budgets, rate limits, PII, durable runs, deletion; 1M-row / 20-user load test p95 1.6 s; axe a11y gate in CI; held-out evals run (targets met on the Gemini path, gaps documented) |
-| P7 Launch | **Next** | |
+| P7a UI/UX + usability polish (mock data, SQLite, dev auth) | **Next** | |
+| P7b Go live (real DB, Supabase auth, hosting, demo) | Parked until P7a is done | owner decision 2026-12-12 |
 
 Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). P4 (`1214059`) and P5 (`e99f033`) are pushed and CI is green on both (Postgres service, migration check, e2e job, why eval). **P6 is committed and pushed to `main`** (hash in `git log`); check its first CI run (new axe e2e spec, the `sentry` extra in `uv.lock`).
 
@@ -487,7 +491,23 @@ Hosting in P7 is still Fly.io + Cloudflare R2 + Vercel; Neon is no longer needed
   documented: Postgres connector (deferred to v1.1 by the owner), Sentry (optional, off unless `SENTRY_DSN`), LangGraph checkpointer (replaced by
   heartbeat + re-run), reachable-version pruning.
 
-### P7 — Launch (~1 week)
+### P7a — UI/UX and usability polish (NEXT; no real database, no Supabase)
+Goal: a stranger understands and enjoys the app in under a minute, using only the sample/mock datasets on local SQLite and dev auth.
+Nothing here needs an account or a deploy. Suggested order (re-rank after step 1):
+1. **Usability walkthrough first.** Run the full flow as a first-time user on each sample dataset (Sales, Logistics, Retail, Messy Sales) and
+   on one's own CSV, in light/dark/390 px; write the friction list into this file before changing anything (what confused, what was slow,
+   what looked unfinished). Also run through the failure states: bad file, empty file, 429, budget reached, keyword mode, API down.
+2. **Empty and first-run states:** a clear first screen (what this does, one-click sample, what to ask), better suggested questions, guided
+   path messy CSV -> clean -> ask -> pin -> dashboard.
+3. **Answer and dashboard polish:** chart choice/labels/number formats, loading and progress wording, error and "I'm not sure" copy, edit
+   chat discoverability, tile layout on phone, undo/redo visibility.
+4. **Mock-data quality:** richer, realistic sample datasets (including a deliberately messy one and one with PII-looking columns to show the
+   privacy panel), and a canned demo path that works offline in keyword mode.
+5. **Accessibility follow-ups from P6:** screen-reader pass (owner), public `/s/:token` page scan, keyboard path for chart cross-filtering.
+6. **Carry-over quality items** (see section 6): the "named value but no filter" verifier check; grow the eval splits.
+Acceptance (M7a): friction list cleared or consciously deferred, all e2e + axe green, screenshots reviewed in light/dark/390 px, ROADMAP results section.
+
+### P7b — Go live (PARKED until P7a is done; real database and Supabase come here)
 **Before deploy, from P6:** run the API as a non-root user with a read-only root filesystem and a memory limit (the sandbox workers rely on it); set
 `REFRACT_ENV=production`, auth, `REFRACT_LOG_FORMAT=json`, `REFRACT_DATASET_TTL_DAYS=30`, `REFRACT_TRUST_PROXY=true` only behind your proxy; confirm the model
 price and set `REFRACT_LLM_PRICE_*`; keep rate-limit state in mind (one machine); move Parquet behind the `Storage` seam (R2); run `python -m refract.maintenance --dry-run`
@@ -513,10 +533,11 @@ edits), (4) share links. **Never cut:** evals, the verifier, the sandbox, refrac
 Out of scope for v1: streaming data, multi-source joins, SSO, row-level security, scheduled emails, mobile app, ECharts, pie charts.
 
 ## 6. Open questions
-- Next phase is P7 (launch). **Owner action still needed:** create the Supabase project (P4 prerequisites step 1) and do a
-  manual sign-in pass; until then the app runs in dev mode. Also: a screen-reader pass (NVDA/VoiceOver) on the main flows, which axe cannot replace.
-- **Database decision (owner):** develop on the default local SQLite file with the sample/mock datasets until the last phase (P7); switch to Postgres then by setting `REFRACT_DATABASE_URL` (no code change; CI already runs the suite on Postgres). A host Postgres on :5432 with different credentials breaks a Postgres URL, so leave it unset until then.
-- Check P6's first CI run on GitHub (axe e2e spec, `uv.lock` with the `sentry` extra).
+- Next phase is P7a (UI/UX polish on mock data). **Owner decision (2026-12-12): the real database and Supabase wait until P7a is done**; they are
+  P7b. Owner actions for P7b: create the Supabase project (P4 prerequisites step 1) and do a manual sign-in pass; until then the app runs in dev mode.
+  A screen-reader pass (NVDA/VoiceOver) on the main flows is wanted during P7a (axe cannot replace it).
+- **Database decision (owner):** develop on the default local SQLite file with the sample/mock datasets through P7a; switch to Postgres in P7b by setting `REFRACT_DATABASE_URL` (no code change; CI already runs the suite on Postgres). A host Postgres on :5432 with different credentials breaks a Postgres URL, so leave it unset until then.
+- ~~Check P6's first CI run~~ Green (3m33s) on `a2530ce`.
 - Decide whether the Why routine threshold (1.5 typical swings) and the 10% suggestion threshold feel right on real data (the P6 test showed 1 of 3 subtle
   shocks over-claimed).
 - Add the deterministic "question names a value but the answer has no filter" verifier check (the keyword-mode dropped-filter gap, debt #4).
