@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ..config import settings
 from ..dashboards import changes as changes_mod
 from ..dashboards import edit as edit_mod
 from ..dashboards import query as query_mod
@@ -14,13 +15,15 @@ from ..dashboards import store as dash
 from ..dashboards.filters import CrossFilter, FilterError, merge_filters
 from ..data import store as datasets
 from ..data.compiler import CompileError
+from ..llm import budget
 from ..sandbox.executor import SQLValidationError
 from ..spec import DashboardSpec
 from ..spec.patch import PatchError, parse_patches
-from .auth import Principal, principal
+from . import limits
+from .auth import Principal
 
 router = APIRouter()
-public = APIRouter()
+public = APIRouter(dependencies=[Depends(limits.public_limited)])
 
 
 def _guard(fn, *a, **kw):
@@ -61,22 +64,22 @@ class ShareBody(BaseModel):
 
 
 @router.get("/dashboards")
-def list_dashboards(dataset_id: str | None = None, p: Principal = Depends(principal)):
+def list_dashboards(dataset_id: str | None = None, p: Principal = limits.DEFAULT):
     return dash.list_for(p.workspace_id, dataset_id)
 
 
 @router.post("/dashboards", status_code=201)
-async def create_dashboard(body: CreateBody, p: Principal = Depends(principal)) -> dash.Dashboard:
+async def create_dashboard(body: CreateBody, p: Principal = limits.DEFAULT) -> dash.Dashboard:
     return await asyncio.to_thread(_guard, dash.create, p.workspace_id, body.dataset_id, body.title.strip())
 
 
 @router.get("/dashboards/{dash_id}")
-def get_dashboard(dash_id: str, p: Principal = Depends(principal)) -> dash.Dashboard:
+def get_dashboard(dash_id: str, p: Principal = limits.DEFAULT) -> dash.Dashboard:
     return _guard(dash.get, p.workspace_id, dash_id)
 
 
 @router.delete("/dashboards/{dash_id}", status_code=204)
-def delete_dashboard(dash_id: str, p: Principal = Depends(principal)) -> None:
+def delete_dashboard(dash_id: str, p: Principal = limits.DEFAULT) -> None:
     _guard(dash.delete, p.workspace_id, dash_id)
 
 
@@ -88,19 +91,19 @@ def _parse(ops: list[dict]):
 
 
 @router.post("/dashboards/{dash_id}/patch")
-async def patch_dashboard(dash_id: str, body: PatchBody, p: Principal = Depends(principal)) -> dash.Dashboard:
+async def patch_dashboard(dash_id: str, body: PatchBody, p: Principal = limits.DEFAULT) -> dash.Dashboard:
     ops = _parse(body.ops)
     return await asyncio.to_thread(_guard, dash.patch, p.workspace_id, dash_id, body.base_version, ops,
                                    body.description)
 
 
 @router.post("/dashboards/{dash_id}/undo")
-async def undo_dashboard(dash_id: str, p: Principal = Depends(principal)) -> dash.Dashboard:
+async def undo_dashboard(dash_id: str, p: Principal = limits.DEFAULT) -> dash.Dashboard:
     return await asyncio.to_thread(_guard, dash.undo, p.workspace_id, dash_id)
 
 
 @router.post("/dashboards/{dash_id}/redo")
-async def redo_dashboard(dash_id: str, p: Principal = Depends(principal)) -> dash.Dashboard:
+async def redo_dashboard(dash_id: str, p: Principal = limits.DEFAULT) -> dash.Dashboard:
     return await asyncio.to_thread(_guard, dash.redo, p.workspace_id, dash_id)
 
 
@@ -115,7 +118,7 @@ def _evaluate(ws: str, dash_id: str, body: QueryBody) -> dict:
 
 
 @router.post("/dashboards/{dash_id}/query")
-async def query_dashboard(dash_id: str, body: QueryBody, p: Principal = Depends(principal)) -> dict:
+async def query_dashboard(dash_id: str, body: QueryBody, p: Principal = limits.DEFAULT) -> dict:
     return await asyncio.to_thread(_guard, _evaluate, p.workspace_id, dash_id, body)
 
 
@@ -124,7 +127,8 @@ class TileWhyBody(QueryBody):
 
 
 @router.post("/dashboards/{dash_id}/tiles/{tile_id}/why", status_code=202)
-async def tile_why(dash_id: str, tile_id: str, body: TileWhyBody, p: Principal = Depends(principal)) -> dict:
+async def tile_why(dash_id: str, tile_id: str, body: TileWhyBody,
+                   p: Principal = limits.LLM) -> dict:
     """Explain a tile's metric with the dashboard's current filters merged in (the same merge the tile itself ran)."""
     from . import routes  # local import: routes imports analysis, which must not import this module
 
@@ -153,7 +157,7 @@ def _values(ws: str, dash_id: str, field: str) -> dict:
 
 
 @router.get("/dashboards/{dash_id}/values/{field}")
-async def filter_values(dash_id: str, field: str, p: Principal = Depends(principal)) -> dict:
+async def filter_values(dash_id: str, field: str, p: Principal = limits.DEFAULT) -> dict:
     return await asyncio.to_thread(_guard, _values, p.workspace_id, dash_id, field)
 
 
@@ -169,38 +173,43 @@ def _edit(ws: str, dash_id: str, body: EditBody) -> dict:
 
 
 @router.post("/dashboards/{dash_id}/edit")
-async def edit_dashboard(dash_id: str, body: EditBody, p: Principal = Depends(principal)) -> dict:
-    return await asyncio.to_thread(_guard, _edit, p.workspace_id, dash_id, body)
+async def edit_dashboard(dash_id: str, body: EditBody, p: Principal = limits.LLM) -> dict:
+    def run() -> dict:
+        with budget(p.workspace_id, max_cost_usd=settings.llm_edit_budget_usd):
+            return _guard(_edit, p.workspace_id, dash_id, body)
+
+    return await asyncio.to_thread(run)
 
 
 @router.get("/dashboards/{dash_id}/changes")
-async def dashboard_changes(dash_id: str, p: Principal = Depends(principal)) -> changes_mod.Changes:
+async def dashboard_changes(dash_id: str, p: Principal = limits.DEFAULT) -> changes_mod.Changes:
     return await asyncio.to_thread(_guard, changes_mod.compute, p.workspace_id, dash_id)
 
 
 @router.post("/dashboards/{dash_id}/changes/seen")
-async def dashboard_changes_seen(dash_id: str, p: Principal = Depends(principal)) -> dash.Dashboard:
+async def dashboard_changes_seen(dash_id: str, p: Principal = limits.DEFAULT) -> dash.Dashboard:
     return await asyncio.to_thread(_guard, dash.mark_seen, p.workspace_id, dash_id)
 
 
 @router.post("/dashboards/{dash_id}/share", status_code=201)
-async def create_share(dash_id: str, body: ShareBody, p: Principal = Depends(principal)) -> dict:
+async def create_share(dash_id: str, body: ShareBody, p: Principal = limits.DEFAULT) -> dict:
     info, token = await asyncio.to_thread(_guard, share_mod.create, p.workspace_id, dash_id, body.days)
     return {"share": info.model_dump(), "token": token, "path": f"/s/{token}"}
 
 
 @router.get("/dashboards/{dash_id}/shares")
-def list_shares(dash_id: str, p: Principal = Depends(principal)) -> list[share_mod.ShareInfo]:
+def list_shares(dash_id: str, p: Principal = limits.DEFAULT) -> list[share_mod.ShareInfo]:
     return _guard(share_mod.list_for, p.workspace_id, dash_id)
 
 
 @router.delete("/shares/{share_id}", status_code=204)
-def revoke_share(share_id: str, p: Principal = Depends(principal)) -> None:
+def revoke_share(share_id: str, p: Principal = limits.DEFAULT) -> None:
     _guard(share_mod.revoke, p.workspace_id, share_id)
 
 
 # ------------------------------ public, read-only ------------------------------
 def _resolve(token: str) -> share_mod.Resolved:
+    limits.check(token[:16], "share_token")
     r = share_mod.resolve(token)
     if r is None:  # unknown, expired and revoked are indistinguishable on purpose
         raise HTTPException(status_code=404, detail="this link is not available")

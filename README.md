@@ -177,16 +177,43 @@ behaves exactly like a missing one (404, never 403). For the web sign-in screen 
 `VITE_SUPABASE_ANON_KEY` (the *anon* key only). See `.env.example`. On a Supabase database you can also apply
 `apps/api/src/refract/db/supabase_rls.sql` (deny-all row-level security as defence in depth).
 
+## Security, privacy and limits (P6)
+
+Full notes in [`docs/SECURITY.md`](docs/SECURITY.md). In short:
+
+- **Queries are sandboxed three ways:** an allowlist validator, a locked DuckDB connection that can only see the dataset's own
+  Parquet files, and a separate worker process that is killed (not asked nicely) when a query overruns.
+- **The model is never trusted.** Data enters prompts only as escaped JSON (no cell value or column name can close a prompt tag);
+  the model's output is validated by deterministic code.
+- **Personal data** (emails, phones, names, ...) is flagged on upload and its example values are never sent to the AI unless
+  you switch that on per column (Profile panel).
+- **Costs are capped and shown:** each answer has a budget (default $0.02), each workspace a daily cap, and every answer shows
+  what it cost. Over budget, the app falls back to keyword mode and says so.
+- **Rate limits** on questions, uploads, feedback and public share links; 429 with `Retry-After`.
+- **Your data is deletable:** *Delete* on a dataset removes its versions, dashboards, share links (and snapshot files), runs and
+  feedback. `REFRACT_DATASET_TTL_DAYS` expires uploads; `python -m refract.maintenance` sweeps leftovers.
+- **Runs survive crashes:** a run whose worker died is claimed by another and re-run from its stored request.
+- **Operations:** JSON logs with request/run ids (`REFRACT_LOG_FORMAT=json`), `/api/health` (liveness) and `/api/ready`
+  (database, storage, sandbox), optional Sentry (`pip install sentry-sdk`, set `SENTRY_DSN`).
+- **Accessibility:** automated axe-core scans of every main screen in light and dark run in CI (`apps/web/e2e/a11y.spec.ts`);
+  dialogs trap and restore focus, tabs follow the WAI-ARIA keyboard pattern, there is a skip link, charts have a table
+  alternative, and reduced-motion is respected.
+
+**Load test:** `evals/load/` (`make_big.py` writes 1M rows; `run_load.py` or `locustfile.py` drive 20 concurrent users).
+
 ## Known limits
 
-Single API process for dataset mutations on SQLite (Postgres adds a cross-process lock). No rate limits yet, including on
-public share links (P6). Dragging tiles is mouse/touch only; the tile settings panel is the keyboard path. Share links copy
-the data file, and expired links' files are not yet garbage-collected. Numeric range filters and multi-dashboard
-cross-filters aren't built. Answers take ~6 s (p50) with Gemini because verification adds an LLM call. Why? compares calendar
-periods only (no fiscal calendars or year-over-year), explains the latest period from the button, and only recognises "why" phrasings
-like *why did…*, *what drove…*, *explain…*.
+Single API process for dataset mutations on SQLite (Postgres adds a cross-process lock). Rate-limit counters and the tile cache
+live in process memory (right for the one-machine deployment planned for P7). Dragging tiles is mouse/touch only; the tile
+settings panel is the keyboard path. Share links copy the data file (swept when expired or revoked). Every dataset version is a
+full Parquet copy and all versions stay reachable by undo, so heavy cleaning on large files uses disk until the dataset is
+deleted or expires. Numeric range filters and multi-dashboard cross-filters aren't built. In keyword mode a question that names a
+value ("... in the West") can be answered without the filter and still show "Verified" (the AI judge catches this; keyword mode
+cannot), so trust keyword-mode badges less. Why? compares calendar periods only (no fiscal calendars or year-over-year),
+explains the latest period from the button, and only recognises "why" phrasings like *why did…*, *what drove…*, *explain…*.
+Cost figures use configurable price estimates, not your provider's invoice.
 
-## Next (P6)
+## Next (P7)
 
-Hardening: sandbox security review (subprocess isolation, prompt-injection incl. column names), PII handling, rate limits and
-budgets, durable runs, load test, accessibility pass, held-out eval run.
+Launch: production deploy (always-on API, Postgres, object storage, hosted web), README architecture diagram and eval table,
+a short demo video, and two preloaded datasets. See `docs/ROADMAP.md`.

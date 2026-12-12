@@ -1,4 +1,5 @@
 """CSV/Excel -> Parquet. Trusted code path: runs outside the query sandbox."""
+import contextlib
 import re
 import tempfile
 from pathlib import Path
@@ -7,6 +8,7 @@ import duckdb
 import polars as pl
 
 from ..config import settings
+from .duck import locked_connection
 
 
 class IngestError(ValueError):
@@ -61,9 +63,10 @@ def ingest_bytes(raw: bytes, filename: str, out: Path) -> int:
         raise IngestError("file is empty")
     ext = Path(filename).suffix.lower()
     out.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(":memory:")
+    tmp = tempfile.TemporaryDirectory()
+    con = locked_connection(writable_dirs=[Path(tmp.name), out.parent])  # only the scratch dir and the output dir
     try:
-        with tempfile.TemporaryDirectory() as td:
+        with contextlib.nullcontext(tmp.name) as td:
             if ext in (".csv", ".tsv", ".txt"):
                 src_path = Path(td) / "in.csv"
                 src_path.write_bytes(_to_utf8(raw))
@@ -87,6 +90,7 @@ def ingest_bytes(raw: bytes, filename: str, out: Path) -> int:
         raise IngestError(f"could not parse file: {e}") from e
     finally:
         con.close()
+        tmp.cleanup()
     if n == 0:
         raise IngestError("file has no data rows")
     return int(n)

@@ -80,7 +80,13 @@ class Builder:
         self.issues.append({"type": typ, "column": col, "ids": ids})
 
 
-def variants() -> list[dict]:
+def variants(split: str = "dev") -> list[dict]:
+    """`dev` = the ten variants the cleaner was built against; `test` = six held-out ones (fresh seeds, different
+    columns, formats and mixes), written before they were first run and reserved for milestone reports."""
+    if split == "test":
+        return _test_variants()
+    if split == "all":
+        return variants("dev") + _test_variants()
     s, lg = sales(), logistics()
     out = [
         Builder(s, "order_id", 1).whitespace("region").whitespace("product"),
@@ -97,5 +103,21 @@ def variants() -> list[dict]:
     ]
     names = ["sales_whitespace", "sales_case_typo", "sales_currency", "sales_dates_us", "sales_dates_dmy_ws",
              "sales_dupes_nulls", "logistics_mixed", "logistics_dupes_nulls_typo", "control_sales", "control_logistics"]
+    return [{"name": n, "key": b.key, "dirty": b.df, "clean": b.clean, "issues": b.issues}
+            for n, b in zip(names, out, strict=True)]
+
+
+def _test_variants() -> list[dict]:
+    s, lg = sales(), logistics()
+    out = [
+        Builder(s, "order_id", 21).whitespace("product", 0.15).case("region", 0.12),
+        Builder(s, "order_id", 22).date_text("order_date", "%d.%m.%Y").currency_text("amount"),
+        Builder(s, "order_id", 23).date_text("order_date", "%b %d, %Y").typo("region", 0.05).nulls("amount", 0.04),
+        Builder(lg, "shipment_id", 24).currency_text("cost").whitespace("carrier", 0.2).duplicates(0.05),
+        Builder(s, "order_id", 25),  # controls
+        Builder(lg, "shipment_id", 26),
+    ]
+    names = ["t_sales_ws_case", "t_sales_dotdates_currency", "t_sales_longdates_typo_nulls",
+             "t_logistics_currency_ws_dupes", "t_control_sales", "t_control_logistics"]
     return [{"name": n, "key": b.key, "dirty": b.df, "clean": b.clean, "issues": b.issues}
             for n, b in zip(names, out, strict=True)]

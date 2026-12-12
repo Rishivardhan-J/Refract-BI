@@ -85,6 +85,8 @@ export function AnswerCard({ turn, onChoose, pinTo, onWhy, onAsk, followUps = []
             {a.dataset_version !== undefined && <span title="The version of your data this answer was computed on">data v{a.dataset_version}</span>}
             <span>{Object.values(a.timings).reduce((x, y) => x + y, 0).toFixed(0)} ms</span>
             <span>{a.source === "rules" ? "keyword matching" : a.source}</span>
+            {a.usage && a.usage.calls > 0 && <span title={`${a.usage.calls} AI call${a.usage.calls > 1 ? "s" : ""}, ${a.usage.tokens.toLocaleString()} tokens`}>AI ≈ ${a.usage.cost_usd < 0.0001 ? "<0.0001" : a.usage.cost_usd.toFixed(4)}</span>}
+            {a.usage?.degraded && <span className="text-danger">AI budget reached: answered without the AI</span>}
             {!!a.repairs && <span>{a.repairs} auto-fix{a.repairs > 1 ? "es" : ""}</span>}
           </div>
           {showSql && <pre className="mt-2 overflow-auto rounded-md bg-surface-2 p-3 text-xs"><code>{a.sql}</code></pre>}

@@ -23,6 +23,7 @@ class Dimension(BaseModel):
     label: str
     kind: Literal["categorical", "temporal", "boolean"]
     sample_values: list[str] = []
+    private: bool = False  # example values must not be sent to a model (personal data, or hidden by the owner)
 
 
 MAX_RESOLVED = 200
@@ -74,6 +75,16 @@ class SemanticLayer(BaseModel):
                     m.synonyms.insert(0, t)
 
 
+def apply_privacy(layer: SemanticLayer, profile: DatasetProfile, privacy: dict[str, bool]) -> SemanticLayer:
+    """Keep each dimension's `private` flag in step with the profile's PII flags and the owner's choices."""
+    from .pii import hidden_columns
+
+    hidden = hidden_columns(profile.columns, privacy)
+    for d in layer.dimensions:
+        d.private = d.name in hidden
+    return layer
+
+
 def _label(col: str) -> str:
     return col.replace("_", " ")
 
@@ -88,7 +99,7 @@ def infer_semantic_layer(table: str, profile: DatasetProfile) -> SemanticLayer:
             time_col = time_col or c.name
             dims.append(Dimension(name=c.name, label=_label(c.name), kind="temporal"))
         elif c.kind in ("categorical", "boolean") and not c.looks_like_id:
-            dims.append(Dimension(name=c.name, label=_label(c.name), kind=c.kind,
+            dims.append(Dimension(name=c.name, label=_label(c.name), kind=c.kind, private=bool(c.pii),
                                   sample_values=[str(v) for v in c.top_values]))
         elif c.kind == "numeric" and not c.looks_like_id:
             lab = _label(c.name)

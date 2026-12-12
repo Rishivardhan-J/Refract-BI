@@ -16,10 +16,10 @@ const authHeaders = async (): Promise<HeadersInit> => { const t = await getToken
 export interface ColumnProfile {
   name: string; dtype: string; kind: string; null_count: number; distinct_count: number;
   min: unknown; max: unknown; mean: number | null; top_values: unknown[]; looks_like_id: boolean;
-  suggestion: string | null;
+  suggestion: string | null; pii?: string | null;
 }
 export interface Metric { name: string; label: string; agg: string; column: string | null }
-export interface Dimension { name: string; label: string; kind: string; sample_values: string[] }
+export interface Dimension { name: string; label: string; kind: string; sample_values: string[]; private?: boolean }
 export interface CleanOp { op: string; column?: string; [k: string]: unknown }
 export interface Sample { column: string; before: unknown; after: unknown; count: number }
 export interface OpPreview {
@@ -45,16 +45,18 @@ export interface Dataset {
   id: string; name: string; table: string; version: number; history: HistoryEntry[];
   profile: { row_count: number; duplicate_rows: number; columns: ColumnProfile[]; sample_rows: Record<string, unknown>[] };
   semantic: { table: string; time_column: string | null; metrics: Metric[]; dimensions: Dimension[] };
+  expires_at?: string | null; privacy?: Record<string, boolean>;
 }
 export interface DatasetSummary { id: string; name: string; rows: number; columns: number }
 export interface ChartSpec { mark: string; x?: string | null; y?: string | null; color?: string | null; title?: string | null }
 export interface Check { name: string; status: "pass" | "warn" | "fail" | "skip"; detail: string }
 export interface Verification { status: "verified" | "caveat" | "unverified"; reason: string; checks?: Check[] }
+export interface Usage { calls: number; tokens: number; cost_usd: number; degraded: boolean }
 export interface Answer {
   question: string; title: string; chart: ChartSpec; sql: string; explanation: string[];
   assumptions: string[]; confidence: number; source: string; columns: string[]; rows: unknown[][];
   truncated: boolean; timings: Record<string, number>;
-  verification: Verification; custom_sql?: boolean; repairs?: number; dataset_version?: number; ir?: QueryIR | null;
+  verification: Verification; usage?: Usage; custom_sql?: boolean; repairs?: number; dataset_version?: number; ir?: QueryIR | null;
 }
 export interface RefractOption {
   label: string; chart: ChartSpec; columns: string[]; rows: unknown[][]; explanation: string[]; assumptions: string[];
@@ -115,6 +117,12 @@ export const uploadDataset = (file: File) => {
   fd.append("file", file);
   return apiFetch("/api/datasets", { method: "POST", body: fd }).then((r) => json<Dataset>(r));
 };
+export const setPrivacy = (id: string, column: string, share_examples: boolean) =>
+  apiFetch(`/api/datasets/${id}/privacy`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ column, share_examples }),
+  }).then((r) => json<Dataset>(r));
+export const deleteDataset = (id: string) =>
+  apiFetch(`/api/datasets/${id}`, { method: "DELETE" }).then((r) => json<Record<string, number>>(r));
 export const startAsk = (id: string, question: string) =>
   apiFetch(`/api/datasets/${id}/ask`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }),

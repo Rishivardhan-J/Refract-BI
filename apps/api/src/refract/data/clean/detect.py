@@ -3,9 +3,9 @@ import re
 from pathlib import Path
 from typing import Literal
 
-import duckdb
 from pydantic import BaseModel
 
+from ..duck import locked_connection
 from ..profile import DatasetProfile
 from .ops import (
     DATE_FORMATS,
@@ -103,7 +103,7 @@ def category_mapping(counts: dict[str, int]) -> tuple[dict[str, str], bool]:
 
 
 def detect(path: Path, profile: DatasetProfile) -> Detection:
-    con = duckdb.connect(":memory:")
+    con = locked_connection([path])
     out, findings = [], []
     try:
         con.execute(f"CREATE VIEW src AS SELECT * FROM read_parquet({lit(str(path))})")

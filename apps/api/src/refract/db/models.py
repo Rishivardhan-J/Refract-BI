@@ -25,6 +25,8 @@ class DatasetRow(Base):
     semantic: Mapped[dict] = mapped_column(sa.JSON)
     created_at: Mapped[str] = mapped_column(sa.String(32))
     updated_at: Mapped[str] = mapped_column(sa.String(32))
+    expires_at: Mapped[str | None] = mapped_column(sa.String(32), nullable=True)  # upload expiry (P6); None = keep
+    privacy: Mapped[dict] = mapped_column(sa.JSON, default=dict)  # column -> {"share_examples": bool} (P6)
 
 
 class DatasetVersionRow(Base):
@@ -47,6 +49,29 @@ class RunRow(Base):
     candidates: Mapped[list] = mapped_column(sa.JSON)
     ambiguous_term: Mapped[str | None] = mapped_column(sa.String(128), nullable=True)
     created_at: Mapped[str] = mapped_column(sa.String(32))
+    kind: Mapped[str] = mapped_column(sa.String(8), default="ask")  # ask | why (how to re-run after a crash)
+    request: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)  # inputs needed to re-run a why run
+    worker_id: Mapped[str | None] = mapped_column(sa.String(32), nullable=True)
+    heartbeat_at: Mapped[str | None] = mapped_column(sa.String(32), nullable=True)
+    attempts: Mapped[int] = mapped_column(sa.Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(sa.Float, default=0.0)
+    tokens: Mapped[int] = mapped_column(sa.Integer, default=0)
+
+
+class LlmUsageRow(Base):
+    """One row per model call: the cost ledger behind per-run budgets and the per-workspace daily cap."""
+    __tablename__ = "llm_usage"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(sa.String(64), index=True)
+    run_id: Mapped[str | None] = mapped_column(sa.String(32), nullable=True, index=True)
+    node: Mapped[str] = mapped_column(sa.String(32))
+    model: Mapped[str] = mapped_column(sa.String(64))
+    tokens_in: Mapped[int] = mapped_column(sa.Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(sa.Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(sa.Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(sa.Integer, default=0)
+    ok: Mapped[bool] = mapped_column(sa.Boolean, default=True)
+    created_at: Mapped[str] = mapped_column(sa.String(32), index=True)
 
 
 class DashboardRow(Base):

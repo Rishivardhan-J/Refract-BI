@@ -1,26 +1,26 @@
 # Refract BI — Roadmap and Status
 
 Reference file for the remaining phases. Strategy and rationale live in `docs/PLAN_v2.md`; the original plan is the PDF
-in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-11 (after P5).
+in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-12 (after P6).
 
 ---
 
 ## 0. Start here (for a new chat)
-- **Where we are:** P0-P5 done, all on `main`. **Next: P6 Hardening** (section 3), then P7 Launch. This file is the source of truth for
-  status; `docs/PLAN_v2.md` has strategy; `README.md` is the user-facing description.
-- **First moves in a new session:** read sections 1, 3 (P6) and 6; run the checks in section 2; check the latest GitHub Actions run
-  (`gh run list`); confirm the dev environment still works (`./run-dev.sh`, header shows "Gemini on" with a key in `apps/api/.env`).
+- **Where we are:** P0-P6 done, all on `main`. **Next: P7 Launch** (section 3). This file is the source of truth for
+  status; `docs/PLAN_v2.md` has strategy; `docs/SECURITY.md` is the security/privacy reference; `README.md` is the user-facing description.
+- **First moves in a new session:** read sections 1, 3 (P7), 6 and the P6 results; run the checks in section 2; check the latest
+  GitHub Actions run (`gh run list`); confirm the dev environment still works (`./run-dev.sh`, header shows "Gemini on" with a key in
+  `apps/api/.env`).
 - **Working agreements:** commit as the user only (no Claude/Anthropic co-author trailers); ask before pushing unless told to;
   deterministic code first, LLM only to select/phrase; every phase ends with tests, an eval where it applies, a browser check in
   light/dark/390 px, and an honest results section here; don't tune to the eval set; held-out `test` splits are for the P6 report only.
 - **Conventions worth knowing:** icons are inline SVG (`ThumbIcon`, tile icons in `Canvas.tsx`), no emoji in the UI; keyword mode
   (no LLM key) must keep working everywhere; feedback never writes into `evals/` by itself; spec changes need the schema export
   (section 2); SQLite by default locally, Postgres in CI/production.
-- **Owner-only items still open:** create the Supabase project and do a sign-in pass (debt #2); decide hosting/budget for P7.
-- **Suggested P6 order:** (1) sandbox/prompt-injection review incl. column names, (2) rate limits + per-run token/cost budgets
-  (incl. public share endpoints and feedback), (3) PII flagging and "don't send samples to LLM", (4) durable runs / LangGraph Postgres
-  checkpointer, upload expiry + deletion + GC of old versions, share snapshots and `.stage/` dirs, (5) load test (Locust, 1M rows),
-  (6) accessibility pass, (7) held-out eval run for all four evals (ask, edits, cleaning, why) and the report.
+- **Owner-only items still open:** create the Supabase project and do a sign-in pass (debt #2); decide hosting/budget for P7; confirm the
+  Gemini price per million tokens (config defaults are estimates, see P6 results) so the cost figures are real.
+- **Held-out splits have now been used once** (P6). Further runs are no longer clean measurements of generalisation for the things fixed
+  after seeing them (see P6 results); grow the test splits before quoting numbers in P7.
 
 ## 1. Current status
 
@@ -32,10 +32,10 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 | P3 Cleaning recipes | Done | M3: messy CSV → reviewed clean → re-upload refreshes via recipe replay; every change versioned, logged and undoable |
 | P4 Dashboards | Done | M4: ask → pin → filter → edit → share works end to end in a real browser (Playwright); durable Postgres storage and JWT auth under it |
 | P5 Why? + suggestions + feedback | Done | M5: "why did revenue drop?" names West / Enterprise with the query behind every claim; 👍/👎 captured, triaged and exported as eval cases (Playwright) |
-| P6 Hardening | **Next** | |
-| P7 Launch | Not started | |
+| P6 Hardening | Done | M6: sandbox in killable worker processes + allowlist validator; budgets, rate limits, PII, durable runs, deletion; 1M-row / 20-user load test p95 1.6 s; axe a11y gate in CI; held-out evals run (targets met on the Gemini path, gaps documented) |
+| P7 Launch | **Next** | |
 
-Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). P4 (`1214059`) and **P5 (`e99f033`) are committed and pushed to `main`**. CI has not been checked on GitHub for P4 or P5 (new Postgres service, migration check, e2e job, why eval step): look at the first runs. CI was rewritten (Postgres service, migration check, edit eval, new `e2e` job) and had not run on GitHub when this was written: check the first run.
+Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). P4 (`1214059`) and P5 (`e99f033`) are pushed and CI is green on both (Postgres service, migration check, e2e job, why eval). **P6 is committed and pushed to `main`** (hash in `git log`); check its first CI run (new axe e2e spec, the `sentry` extra in `uv.lock`).
 
 ### What exists
 - **API** (`apps/api`, FastAPI, Python 3.12, uv): dashboard spec + Query IR (Pydantic), sandboxed DuckDB executor with
@@ -117,6 +117,30 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 ar
     reveal the SQL, red/green contribution chart with a Data toggle, all breakdowns, checks, notes), `FeedbackBar` on every answer and
     Why result (👎 asks for reasons + comment), **Feedback tab** (triage inbox, SQL editor, export), `retail` sample (planted story:
     West / Enterprise collapse in Nov 2025, partial Dec 2025).
+- **P6 additions** (security reference: `docs/SECURITY.md`)
+  - *Sandbox:* `sandbox/validator.py` is now an **allowlist** (single query statement, no DDL/DML/`SET`/`PRAGMA`/`COPY`/`ATTACH`/`INTO`
+    anywhere in the tree, only the dataset's views, no table functions/`LATERAL`, every function on `ALLOWED_FUNCS`). Queries run in a pool of
+    **worker subprocesses** (`sandbox/worker.py`, plain `subprocess` + socketpair so a caller's `__main__` is never re-imported) with the locked
+    DuckDB config (`allowed_paths`, private scratch dir, `max_temp_directory_size`, `lock_configuration`); a query over `query_timeout_s`
+    gets its worker **killed and replaced**. `data/duck.py#locked_connection` locks the trusted connections (profile, ingest, clean ops, detect).
+  - *One LLM choke point* (`llm.py`): `untrusted(tag, value)` (JSON, `<>&` escaped, control/bidi chars stripped), shared system preamble,
+    per-run `Budget` (calls + dollars, `ensure_budget`), per-workspace daily cap, `llm_usage` ledger (tokens, estimated cost, latency), optional
+    fallback model, HTTP timeout. Interpreter, judge, cleaner, chat edit and narration all go through `generate()`; terminal events carry `usage`.
+  - *Limits:* `api/limits.py` sliding-window limiter (llm 20/min + 300/day per user, uploads 10/h, feedback 30/min, public share 60/min per IP and
+    300/min per link, 600/min default; 429 + `Retry-After`), streamed upload cap, bounded run pool (8 workers, 3 concurrent per workspace).
+  - *PII:* `data/pii.py` (name + value patterns, Luhn for cards); `ColumnProfile.pii`, `Dimension.private`, `datasets.privacy`; examples withheld from
+    every prompt (interpreter, edit, cleaner, judge rows become `[hidden]`, Why narration falls back to the template); per-column opt-in in the Profile panel.
+  - *Durable runs:* runs carry `kind`/`request`/heartbeat/attempts; a background thread beats heartbeats and **claims** runs whose owner stopped
+    (atomic compare-and-set) and re-runs them from the stored request (max 2 attempts). Deliberately **not** a LangGraph checkpointer: runs last
+    seconds and are deterministic, so a safe re-run gives the same guarantee without half-state to corrupt.
+  - *Lifecycle:* `DELETE /datasets/{id}` (versions, dashboards, shares + snapshot files, runs, feedback, Parquet), `REFRACT_DATASET_TTL_DAYS` expiry,
+    `data/lifecycle.sweep` + `python -m refract.maintenance [--dry-run] [--orphan-dirs]` (also hourly in the API): expired data, dead share snapshots,
+    stale `.stage/`, stray version files; whole unknown directories only with `REFRACT_GC_ORPHAN_DIRS` (they may belong to another database).
+  - *Ops:* `obs.py` JSON logs with request/run/workspace ids, `X-Request-ID` middleware, optional Sentry (`sentry` extra, only with `SENTRY_DSN`),
+    `/api/ready` (database, storage, sandbox), compose/Docker health checks. Migration `0003_hardening`.
+  - *Web:* axe-core gate (`e2e/a11y.spec.ts`, light + dark, serious/critical fail), light accent darkened to 4.8:1+, `useDialogFocus` (trap/restore),
+    Popover focus management, WAI-ARIA tabs, skip link, reduced motion, Personal-data panel, Delete dataset, per-answer AI cost.
+  - *Load test:* `evals/load/` (`make_big.py` 1M rows, `run_load.py`, `locustfile.py`).
 - **Evals** (`evals/`): outcome-based harness (answer / refraction / abstention) driving the real graph; 40 questions
   over `sales` + `logistics` in 9 categories, split 30 dev / 10 held-out `test`; systems `stub` (oracle), `systems:rules`,
   `systems:pipeline` (strict: errors if the LLM silently falls back). `evals/why/` scores driver analysis on seeded synthetic
@@ -125,8 +149,8 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 ar
 - **Infra**: Docker compose (Postgres + API + web; API data volume; auth/Supabase vars passed through), GitHub Actions CI
   (api on Postgres + migration check + evals incl. edit eval and why eval, web, e2e), `run-dev.sh` (Postgres via Docker, else SQLite; plain `uvicorn` uses SQLite;
   `REFRACT_PG_PORT` if 5432 is taken), spec JSON Schema in `packages/spec` (CI checks drift).
-- **Tests**: 159 API tests (run on SQLite by default and on Postgres in CI: `REFRACT_TEST_DATABASE_URL`), 59 web unit tests,
-  4 Playwright tests. P4 added: auth modes and token rejection, cross-tenant isolation on every route (datasets, runs, dashboards,
+- **Tests**: 224 API tests (run on SQLite by default and on Postgres in CI: `REFRACT_TEST_DATABASE_URL`; both pass locally), 62 web unit tests,
+  9 Playwright tests (4 flows + 5 accessibility). P6 added 65 API tests (`tests/test_p6.py`: 26 sandbox attacks refused, killed-worker recovery, locked-connection bypass test, hostile column names, budgets, rate limits, PII, durable runs, delete/expiry/GC, migration). P4 added: auth modes and token rejection, cross-tenant isolation on every route (datasets, runs, dashboards,
   shares), runs surviving a restart (including date-bearing results), migration up/down/up, the patch engine, filter merging,
   tiles checked against hand-written SQL, injection-as-a-filter-value, undo/redo and 409s, broken-tile degradation, chat edits,
   share snapshots staying frozen, expiry/revoke, public-slicing limits, the changes diff. P5 added (31 API tests): hand-computed
@@ -150,6 +174,15 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 ar
 - **Why? is deterministic first** (decided in P5): the LLM never writes analysis SQL or computes a number; it only rephrases computed
   claims, behind a guard that drops any sentence quoting a number the claims don't contain. A change inside the metric's usual
   swing gets "routine", not an invented story. Feedback snapshots are taken server-side; nothing reaches `evals/` automatically.
+- **The sandbox is process isolation + allowlist + locked connection, not a container** (P6). Documented residual risk: workers share the API's user and
+  filesystem rights and have no cgroup/RLIMIT (DuckDB maps memory in ways that make virtual-memory limits unreliable): deploy the API container non-root,
+  read-only, with a memory limit (P7).
+- **Durable runs = heartbeat + claim + safe re-run, no LangGraph checkpointer** (P6, see above). Deviates from the original plan on purpose.
+- **Version pruning was not built** (P6): every version stays reachable by undo, and replaying ops to rebuild a pruned version adds risk for little gain;
+  disk is bounded by dataset delete/expiry instead.
+- **Whole-directory orphan GC is opt-in** (P6): found during the maintenance dry run, which flagged a developer's own datasets as orphans because their
+  rows lived in a different database. The same mistake would delete real data after a SQLite -> Postgres switch.
+- **Costs are estimates**: `llm_price_*_per_mtok` defaults (0.10 in / 0.40 out USD per Mtok) are placeholders for budgeting; confirm against the provider's price list.
 - **No Claude/Anthropic co-author trailers on commits** (user preference; commit as the user only).
 - Branch is `main`. pnpm 12 needs `allowBuilds: esbuild: true` (`apps/web/pnpm-workspace.yaml`) or CI install fails.
 
@@ -162,6 +195,50 @@ because deterministic checks can't see a silently dropped filter. That is the ju
 keyword mode as much.
 Known eval misses: q032 "How is each carrier performing?" is answered with one multi-metric table instead of
 refracting. Keep it as an honest miss; don't tune to it.
+
+### P6 results (2026-12-12)
+**Held-out `test` splits, each run once** (ask 10 questions, edits 12 cases, why 12 cases, cleaning 6 variants). Gemini = `gemini-3.5-flash-lite`.
+
+| eval | keyword / rules | Gemini path | target (PLAN_v2 §4) |
+|---|---|---|---|
+| ask: accuracy on answerable | 50% (3/6) | **100%** (6/6) | ≥ 85%: met on Gemini |
+| ask: overall | 70% (7/10) | 90% (9/10) | |
+| ask: unanswerable / injection correct | 100% / 100% | 100% / 100% | ≥ 90%: met |
+| ask: verifier precision | 66.7% (6 verified) | 100% (7 verified) | ≥ 97%: met on Gemini (n is small); **not met in keyword mode** |
+| ask: clarification recall | 100% | 0% (1 ambiguous question, guessed) | |
+| ask: latency p50 / p95 | 0.1 s / 0.3 s | 3.1 s / 3.7 s | < 6 s / < 15 s: met |
+| ask: AI cost per question | 0 | **$0.00019** est. (1.8 calls) | ≤ $0.02: met (price estimate, see decisions) |
+| edits: accuracy | 91.7% (11/12; the miss is reference-by-name) | **100%** (12/12), p50 1.5 s | |
+| why: top driver / drill / direction / reconcile / period | 88.9% / 100% / 100% / 100% / 100% | same; narration grounded 100% | |
+| why: subtle shocks called routine | 66.7% (2/3); 1 over-claimed, 1 missed top driver | same | honest limits of a small test |
+| cleaning: recall / precision / fix rate / collateral | 0.90 / 1.00 / **0.757** / 0.000, rows 6/6 | 1.00 / 1.00 / 0.993 / 0.000, rows 6/6 | |
+
+**Dev regression** (unchanged): ask keyword 25/30 (verifier 0.905), stub 40/40, edits rules 21/22, why rules gate ok, cleaning 1.00/1.00/1.00/0.000/10-of-10;
+Gemini ask dev 28/30 = 93% (was 29/30; ±1-3 run to run; a first run scored 27/30 because two questions hit the free-tier rate limit mid-run, which is why
+`run.py` now has `--pause`), p50 2.7 s, p95 3.2 s, 1.8 calls and $0.00018 per question.
+**Read these honestly:**
+- The held-out cleaning run found a **real gap**: dotted dates (`31.12.2025`) were not in the fixed format list, so that variant was half-fixed (fix rate 0.757
+  above is the **first, pre-fix** run). I then added `%d.%m.%Y` and `%Y.%m.%d` (plus a unit test): re-running gives 1.00/1.00/0.993, but that number is **contaminated**
+  (the fix followed the miss) and the Gemini cleaning run happened after the fix. Do not quote it as generalisation.
+- The keyword-mode ask misses (q013, q026) are the **known** dropped-filter gap (debt #4): the rules interpreter answers without the named filter and the
+  deterministic verifier cannot see it, so it still says "Verified". I did not patch it after seeing the test split. A deterministic "the question names a
+  value that has no filter" check would fix it and is the best next verifier improvement.
+- Test splits are tiny (10 / 12 / 12 / 6) and written by the same author as the systems: these are a gate, not a generalisation claim. The ask test has one
+  ambiguous question; "clarification recall 0%" means one miss. Gemini results vary run to run and the free tier rate-limits.
+- The splits have now been used; grow them (BIRD/Spider slices, real exports) before P7 quotes numbers.
+
+**Load test** (`evals/load/run_load.py`, keyword mode, SQLite, one laptop, 1M-row / 50 MB CSV): upload + profile **6.1 s**; cold first question 0.30 s;
+**20 concurrent users × 6 questions = 120 answers in 7.3 s wall: p50 0.80 s, p95 1.55 s, max 1.72 s, 0 errors** (106 answers + 14 Why). The per-workspace cap
+(3 concurrent runs) correctly returns 429s when all 20 users share one workspace (dev mode has one), so the engine run raised it to 100. With Gemini the
+model call (~1.5-3 s) dominates, not the engine. Not measured: Postgres under load, multiple API machines, a real network.
+**Security checks done:** 26 attack strings refused by the validator; the locked connection refuses `read_text` of an outside file *even with validation
+bypassed*; a runaway cross-join is killed at the timeout and the next query works; hostile column names and a model that "obeys" and asks for
+`read_csv('/etc/passwd')` leave every prompt tag balanced and leak nothing; 429s for asks, share links and over-size uploads; resumed runs; delete cascades.
+**Accessibility:** axe-core (WCAG 2 A/AA) on empty state, profile+ask, answer with table, Why result, Clean, Dashboards and Feedback, light and dark: it found one
+real issue (claim chips whose accessible name lacked their visible number, fixed) and the light accent (4.35:1, below AA) was darkened to 4.8:1+ by computation. Keyboard:
+tabs (arrows/Home/End), skip link, popover and dialog focus (unit + e2e). Not covered: the public `/s/:token` page and chart marks (click-to-cross-filter is
+mouse-only; the Data toggle is the keyboard path), and automated checks don't replace a screen-reader pass (owner to do one).
+**Browser check:** screenshots reviewed in light, dark and 390 px (profile with the Personal-data panel, answer, delete buttons).
 
 ### P5 results (2026-12-11)
 **Why? eval** (`evals/why`, 40 seeded synthetic datasets, 28 dev / 12 test; 24 months of orders over 4 categories; a planted shock in
@@ -230,16 +307,16 @@ didn't generate: collect a few real exports before trusting these numbers.
 2. **Auth: built, not yet wired to a real project.** JWT verification (JWKS/HS256) and tenancy are done and tested with signed tokens;
    what's left is **owner setup** (create the Supabase project, set `REFRACT_AUTH_JWKS_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`;
    see `.env.example`) and a manual sign-in pass against the real provider. The sign-in screen has never talked to real Supabase.
-3. **Storage: mostly done.** Metadata, versions, runs and dashboards are in Postgres/SQLite. Still open: object storage for Parquet (R2, P7),
-   the LangGraph Postgres checkpointer (mid-run resume; P6), upload expiry/deletion, garbage-collecting old versions, `.stage/` dirs after a crash
-   and expired/revoked share snapshots.
+3. **Storage: done except object storage.** Metadata, versions, runs and dashboards are in Postgres/SQLite; P6 added dataset delete, upload expiry,
+   the maintenance sweep (expired data, dead share snapshots, `.stage/`, stray version files), and heartbeat-based run recovery (no LangGraph checkpointer by
+   design). Still open: object storage for Parquet (R2, P7); old *reachable* versions are never pruned (each is a full copy; bounded by delete/expiry).
 4. Verifier gaps: no join/fan-out check (no joins yet); filter/semantic mismatches are only caught by the LLM judge;
    the judge uses the same model as the interpreter (consider a different/cheaper one, and measure cost per answer).
 5. **Eval set is small**: 40 questions (30 dev / 10 test), 2 datasets; target 250+ with public BIRD/Spider slices.
    Scoring is strict on result-set shape (an extra column fails), which under-reports some correct answers.
 6. **Rule interpreter is naive** (keyword matching; ties between metrics resolve arbitrarily). Only a fallback; don't tune it to the eval.
 7. ~~Refraction choices / runs lost on restart.~~ Done in P4: choices live in `datasets.semantic`, runs are persisted.
-8. No rate limits, token budgets, PII sample-suppression, or per-workspace scoping yet (all P6, except where noted below).
+8. ~~No rate limits, token budgets, PII sample-suppression.~~ Done in P6 (limits, budgets, ledger, PII). Rate-limit counters and the tile cache are in-process memory (one machine).
 9. CI uses Node-20-targeting actions (`checkout@v4`, `setup-uv@v5`, `setup-node@v4`, `pnpm/action-setup@v4`); bump when
    GitHub forces it. GitHub's contributor list may keep showing `claude` for a while (cache; history is clean).
 11. **P3 limits.** Version files, profiles and recipes are file-backed (move with debt #3); a single process-wide lock
@@ -251,7 +328,7 @@ didn't generate: collect a few real exports before trusting these numbers.
     left alone. No clipping/outlier op on purpose. Dates: formats are a fixed list; day/month ambiguity is flagged, not
     resolved. Refresh keeps the original column names/types only; renamed source columns count as a missing column.
     The "refresh" report is the data P4's "what changed" banner should reuse. Gemini cleaner may add redundant ops.
-12. **P4 limits.** No rate limiting anywhere, including public share endpoints (P6). Tile results are cached in-process (LRU, 256),
+12. **P4 limits.** Tile results are cached in-process (LRU, 256),
     not shared between API processes. Verification on tiles is deterministic only (no LLM judge); share links copy the data file (disk
     cost per link). Date-range filters treat a bare end date as end-of-day. Numeric `range` filters aren't supported (the layer only
     filters on dimensions). One cross-filter at a time, within one dashboard. Chat edits can't add a grouping to an existing chart (use
@@ -394,7 +471,7 @@ Hosting in P7 is still Fly.io + Cloudflare R2 + Vercel; Neon is no longer needed
 - **Acceptance (M5):** "why did revenue drop?" demo; feedback captured and exportable to evals. **Met** (the Why narration kept its cut-line
   status: the drivers table never depends on the LLM).
 
-### P6 — Hardening (~1 week)
+### P6 — Hardening (DONE; kept for reference)
 - **Auth + tenancy:** decide provider (open question), scope every query/dataset by `workspace_id`, share-link expiry.
 - **Security review of the sandbox:** subprocess isolation per query, memory/thread/timeouts, function allowlist audit,
   prompt-injection tests including **column names**, quote/mark untrusted content in prompts.
@@ -405,9 +482,16 @@ Hosting in P7 is still Fly.io + Cloudflare R2 + Vercel; Neon is no longer needed
 - **Limits:** rate limits per user/IP, token/cost budgets per run (≤ $0.02/answer, ≤ $0.10/dashboard targets), upload expiry & deletion.
 - **Performance:** load test (Locust, 20 concurrent, 1M-row dataset), p50 time-to-first-chart < 6 s, p95 < 15 s; result caching by
   `(dataset_version, sql_hash)`; accessibility pass (WCAG AA, table fallback for charts).
-- **Held-out eval run** and fix regressions. **Acceptance (M6):** targets in §4 met or documented.
+- **Held-out eval run** and fix regressions. **Acceptance (M6):** targets in §4 met or documented. **Met**: see "P6 results" (Gemini path meets the accuracy,
+  abstention, verifier, latency and cost targets on the small test splits; keyword mode does not meet verifier precision, documented). Not done and
+  documented: Postgres connector (deferred to v1.1 by the owner), Sentry (optional, off unless `SENTRY_DSN`), LangGraph checkpointer (replaced by
+  heartbeat + re-run), reachable-version pruning.
 
 ### P7 — Launch (~1 week)
+**Before deploy, from P6:** run the API as a non-root user with a read-only root filesystem and a memory limit (the sandbox workers rely on it); set
+`REFRACT_ENV=production`, auth, `REFRACT_LOG_FORMAT=json`, `REFRACT_DATASET_TTL_DAYS=30`, `REFRACT_TRUST_PROXY=true` only behind your proxy; confirm the model
+price and set `REFRACT_LLM_PRICE_*`; keep rate-limit state in mind (one machine); move Parquet behind the `Storage` seam (R2); run `python -m refract.maintenance --dry-run`
+against the production database and *read* `unknown_dirs_kept` before ever enabling `REFRACT_GC_ORPHAN_DIRS`.
 - Production deploy: single always-on Fly.io machine (API + worker), Neon Postgres, Cloudflare R2, Vercel web
   (avoid cold starts that would break the "<10 s" demo). Migrations with Alembic. Status check in CI.
 - README: architecture diagram, eval results table, cost per answer, limitations. 90 s demo video (messy CSV →
@@ -429,14 +513,15 @@ edits), (4) share links. **Never cut:** evals, the verifier, the sandbox, refrac
 Out of scope for v1: streaming data, multi-source joins, SSO, row-level security, scheduled emails, mobile app, ECharts, pie charts.
 
 ## 6. Open questions
-- Next phase is P6 (hardening). **Owner action still needed:** create the Supabase project (P4 prerequisites step 1) and do a
-  manual sign-in pass; until then the app runs in dev mode.
+- Next phase is P7 (launch). **Owner action still needed:** create the Supabase project (P4 prerequisites step 1) and do a
+  manual sign-in pass; until then the app runs in dev mode. Also: a screen-reader pass (NVDA/VoiceOver) on the main flows, which axe cannot replace.
 - **Database decision (owner):** develop on the default local SQLite file with the sample/mock datasets until the last phase (P7); switch to Postgres then by setting `REFRACT_DATABASE_URL` (no code change; CI already runs the suite on Postgres). A host Postgres on :5432 with different credentials breaks a Postgres URL, so leave it unset until then.
-- Check the new CI (Postgres service, `alembic check`, e2e job, why eval step) on GitHub; the Why eval step runs ~40 s.
-- Run the held-out `test` splits (ask, edits, why) for the P6 report, and decide whether the Why routine threshold (1.5 typical swings) and
-  10% suggestion threshold feel right on real data.
-- Re-run the Gemini edit eval to get a clean 22/22 (or the true number) once the free-tier quota resets; then consider whether dashboard-edit
-  and ask interpretation can share the cheaper "fast" model.
+- Check P6's first CI run on GitHub (axe e2e spec, `uv.lock` with the `sentry` extra).
+- Decide whether the Why routine threshold (1.5 typical swings) and the 10% suggestion threshold feel right on real data (the P6 test showed 1 of 3 subtle
+  shocks over-claimed).
+- Add the deterministic "question names a value but the answer has no filter" verifier check (the keyword-mode dropped-filter gap, debt #4).
+- Grow the eval splits (the held-out ones are now used) before quoting numbers publicly.
+- Consider whether dashboard-edit and ask interpretation can share the cheaper "fast" model: the ledger now gives the cost per node.
 - ~~Auth provider~~ Decided: Supabase Auth.
 - Confirm the Gemini model name/pricing and whether a cheaper "fast" model suffices for routing/judging vs a stronger one for interpretation.
 - Hosting: with Supabase providing Postgres, confirm Fly.io + R2 + Vercel and the budget (Neon is dropped).

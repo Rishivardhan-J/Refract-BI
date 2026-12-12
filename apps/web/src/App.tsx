@@ -12,6 +12,7 @@ import { ThemeToggle } from "./components/ThemeToggle";
 import { getHealth } from "./lib/api";
 import { initAuth, signOut, supabaseConfigured, useAuth } from "./lib/auth";
 import { likelyIssues } from "./lib/clean";
+import { tabKeys } from "./lib/a11y";
 import { useApp } from "./lib/store";
 
 const TABS = [["ask", "Ask"], ["clean", "Clean"], ["dashboards", "Dashboards"], ["feedback", "Feedback"]] as const;
@@ -36,6 +37,7 @@ export default function App() {
   if (needsAuth && !auth.email) return <SignIn />;
   return (
     <div className="mx-auto flex min-h-full max-w-7xl flex-col gap-4 px-4 py-6">
+      <a href="#main" className="skip-link">Skip to content</a>
       <header className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Refract <span className="text-accent">BI</span></h1>
         <div className="flex items-center gap-3">
@@ -49,7 +51,7 @@ export default function App() {
           <ThemeToggle />
         </div>
       </header>
-      <main className="grid flex-1 gap-4 md:grid-cols-[320px_1fr]">
+      <main id="main" tabIndex={-1} className="grid flex-1 gap-4 outline-none md:grid-cols-[320px_1fr]">
         <div className={`min-w-0 space-y-4 ${ds ? "order-last md:order-none" : ""}`}>
           <DataSource />
           {ds && <ProfileView ds={ds} />}
@@ -58,8 +60,9 @@ export default function App() {
         {ds ? (
           <div className="space-y-3">
             <div role="tablist" aria-label="Workspace" className="flex gap-1 border-b border-border">
-              {TABS.map(([t, name]) => (
-                <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+              {TABS.map(([t, name], i) => (
+                <button key={t} id={`tab-${i}`} role="tab" aria-selected={tab === t} aria-controls="tabpanel" tabIndex={tab === t ? 0 : -1}
+                  onClick={() => setTab(t)} onKeyDown={(e) => tabKeys(e, TABS.length, i, (n) => setTab(TABS[n][0]))}
                   className={`-mb-px border-b-2 px-3 py-1.5 text-sm ${tab === t ? "border-accent font-medium" : "border-transparent text-muted hover:text-inherit"}`}>
                   {name}
                   {t === "clean" && likelyIssues(ds) > 0 && (
@@ -68,10 +71,12 @@ export default function App() {
                 </button>
               ))}
             </div>
-            {tab === "ask" && <AskPanel ds={ds} />}
-            {tab === "clean" && <CleanPanel key={ds.id} ds={ds} />}
-            {tab === "dashboards" && <DashboardView key={ds.id} ds={ds} />}
-            {tab === "feedback" && <FeedbackPanel key={ds.id} ds={ds} />}
+            <div id="tabpanel" role="tabpanel" aria-labelledby={`tab-${TABS.findIndex(([t]) => t === tab)}`} className="space-y-3">
+              {tab === "ask" && <AskPanel ds={ds} />}
+              {tab === "clean" && <CleanPanel key={ds.id} ds={ds} />}
+              {tab === "dashboards" && <DashboardView key={ds.id} ds={ds} />}
+              {tab === "feedback" && <FeedbackPanel key={ds.id} ds={ds} />}
+            </div>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border p-10 text-center">

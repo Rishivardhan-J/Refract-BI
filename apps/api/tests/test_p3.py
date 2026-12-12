@@ -414,3 +414,17 @@ def test_sandbox_still_blocks_other_files_after_versions():
     assert got == 1530
     with pytest.raises((duckdb.Error, Exception)):
         run_query(f"SELECT COUNT(*) FROM read_parquet('{v0}')", {"messy_sales": v1})
+
+
+def test_dotted_dates_are_detected_and_parsed(tmp_path):
+    """Found by the held-out cleaning eval (day.month.year exports are common in Europe): the format list lacked them."""
+    import polars as pl
+
+    from refract.data.clean.detect import detect
+    from refract.data.profile import profile_parquet
+
+    days = [f"{d:02d}.{m:02d}.2025" for m in (1, 2, 3) for d in (5, 14, 27)]
+    p = tmp_path / "d.parquet"
+    pl.DataFrame({"id": range(len(days)), "shipped": days}).write_parquet(p)
+    sug = [s for s in detect(p, profile_parquet(p)).suggestions if s.kind == "date_text"]
+    assert len(sug) == 1 and sug[0].op["formats"] == ["%d.%m.%Y"] and sug[0].safe  # 27 > 12: unambiguously day-first

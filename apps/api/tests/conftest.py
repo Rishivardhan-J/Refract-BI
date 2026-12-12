@@ -16,6 +16,8 @@ def _database(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "auth_jwks_url", "")
     monkeypatch.setattr(settings, "auth_jwt_secret", "")
     monkeypatch.setattr(settings, "env", "development")
+    monkeypatch.setattr(settings, "rate_limit_enabled", False)  # tests of the limiter turn it back on
+    monkeypatch.setattr(settings, "llm_daily_budget_usd", 0.0)
     reset_engines()
     eng = get_engine()
     if eng.dialect.name != "sqlite":

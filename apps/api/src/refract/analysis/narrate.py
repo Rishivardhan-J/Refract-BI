@@ -4,7 +4,6 @@ The template narrator is deterministic and always available (keyword mode). With
 same claims; it sees only the computed numbers and labels (never raw rows) and every sentence it returns must cite
 claim ids and may only quote numbers that appear in those claims. Anything else is dropped; if nothing survives, the
 template text is used."""
-import json
 import logging
 import re
 
@@ -139,13 +138,15 @@ def validate(r: WhyResult, sentences: list[dict]) -> list[dict]:
     return kept
 
 
-def narrate(r: WhyResult, use_llm: bool | None = None) -> WhyResult:
-    from ..agent.interpreter import llm_available
+def narrate(r: WhyResult, use_llm: bool | None = None, hidden: set[str] | frozenset[str] = frozenset()) -> WhyResult:
+    from ..llm import llm_available
 
     base = template_narration(r)
     r.narration, r.narration_source = base, "template"
     if use_llm is False or (use_llm is None and not llm_available()):
         return r
+    if hidden and any(t.dimension in hidden for t in r.tables):
+        return r  # the claims name segments of a personal-data column: keep them on our side, use the template
     try:
         out = _gemini(r)
     except Exception as e:
@@ -158,19 +159,13 @@ def narrate(r: WhyResult, use_llm: bool | None = None) -> WhyResult:
 
 
 def _gemini(r: WhyResult) -> list[dict]:
-    from google.genai import types
-
-    from ..agent.interpreter import make_client
+    from ..llm import generate, make_client, untrusted
 
     payload = {"metric": r.metric_label, "asked_direction": r.asked_direction, "direction": r.direction,
                "headline_extras": _extras(r), "claims": [{"id": c.id, "text": c.summary} for c in r.claims]}
     client = make_client()
-    resp = client.models.generate_content(
-        model=settings.llm_model,
-        contents=f"<claims>{json.dumps(payload)}</claims>",
-        config=types.GenerateContentConfig(system_instruction=SYSTEM, response_mime_type="application/json",
-                                           response_schema=_Narration, temperature=0, max_output_tokens=2000))
-    parsed = resp.parsed
+    parsed = generate(client, "narrate", system=SYSTEM, contents=untrusted("claims", payload),
+                      schema=_Narration, max_tokens=2000)
     if not isinstance(parsed, _Narration):
         raise TypeError("no structured narration")
     return [{"text": s.text, "claims": s.claim_ids} for s in parsed.sentences]

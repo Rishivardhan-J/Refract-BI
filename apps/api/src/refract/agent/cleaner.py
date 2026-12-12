@@ -12,8 +12,9 @@ from pydantic import BaseModel, Field
 from ..config import settings
 from ..data.clean.detect import Detection, Finding, Suggestion, detect
 from ..data.clean.ops import OpError, OpPreview, parse_op, preview_chain
+from ..data.pii import hidden_columns
 from ..data.store import Dataset, parquet_path
-from .interpreter import llm_available, make_client
+from ..llm import generate, llm_available, make_client, untrusted
 
 
 class PlanItem(BaseModel):
@@ -98,17 +99,13 @@ class GeminiCleaner:
         self.client = make_client()
 
     def review(self, ds: Dataset, det: Detection) -> list[tuple[dict, str]]:
-        from google.genai import types
-
+        hidden = hidden_columns(ds.profile.columns, ds.privacy)  # personal data: no example values leave the server
         prof = [{"name": c.name, "type": c.dtype, "kind": c.kind, "nulls": c.null_count,
-                 "distinct": c.distinct_count, "examples": c.top_values[:5]} for c in ds.profile.columns]
-        contents = (f"<profile>{json.dumps({'rows': ds.profile.row_count, 'columns': prof}, default=str)}</profile>\n"
-                    f"<detected>{json.dumps([{'op': s.op, 'why': s.rationale} for s in det.suggestions], default=str)}</detected>")
-        resp = self.client.models.generate_content(
-            model=settings.llm_model, contents=contents,
-            config=types.GenerateContentConfig(system_instruction=SYSTEM, response_mime_type="application/json",
-                                               response_schema=LLMPlan, temperature=0, max_output_tokens=6000))
-        parsed = resp.parsed
+                 "distinct": c.distinct_count, "examples": [] if c.name in hidden else c.top_values[:5],
+                 "personal_data": c.name in hidden} for c in ds.profile.columns]
+        contents = (untrusted("profile", {"rows": ds.profile.row_count, "columns": prof}) + "\n" +
+                    untrusted("detected", [{"op": s.op, "why": s.rationale} for s in det.suggestions]))
+        parsed = generate(self.client, "clean", system=SYSTEM, contents=contents, schema=LLMPlan, max_tokens=6000)
         if not isinstance(parsed, LLMPlan):
             raise TypeError("model returned no structured output (blocked or malformed)")
         return [(_to_op(o), o.rationale) for o in parsed.ops]

@@ -123,6 +123,7 @@ def score_variant(v: dict, system: str, td: Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--system", default="rules", choices=["rules", "pipeline"])
+    ap.add_argument("--split", default="dev", choices=["dev", "test", "all"], help="test = held-out variants (milestone reports only)")
     args = ap.parse_args()
     with tempfile.TemporaryDirectory() as td:
         settings.data_dir = str(Path(td) / "data")
@@ -130,10 +131,10 @@ def main() -> int:
         from refract.db import migrate
 
         migrate.upgrade()
-        rows = [score_variant(v, args.system, Path(td)) for v in variants()]
+        rows = [score_variant(v, args.system, Path(td)) for v in variants(args.split)]
     tot = lambda k: sum(r[k] for r in rows)  # noqa: E731
     summary = {
-        "system": args.system,
+        "system": args.system, "split": args.split,
         "detection_recall": round(tot("found") / max(tot("issues"), 1), 3),
         "detection_precision": round(tot("matched_proposals") / max(tot("proposals"), 1), 3),
         "fix_rate": round(tot("fixed_cells") / max(tot("corrupted_cells"), 1), 3),
@@ -145,8 +146,8 @@ def main() -> int:
               f"(matched {r['matched_proposals']})  fixed {r['fixed_cells']}/{r['corrupted_cells']}  "
               f"collateral {r['collateral_cells']}  rows_ok={r['rows_restored']}")
     print(json.dumps(summary, indent=2))
-    (HERE / "last_run.json").write_text(json.dumps({"summary": summary, "variants": rows}, indent=2))
-    if args.system == "rules" and (summary["detection_recall"] < 0.9 or summary["fix_rate"] < 0.9
+    (HERE / ("last_run.json" if args.split == "dev" else f"last_run_{args.split}.json")).write_text(json.dumps({"summary": summary, "variants": rows}, indent=2))
+    if args.system == "rules" and args.split == "dev" and (summary["detection_recall"] < 0.9 or summary["fix_rate"] < 0.9
                                    or summary["collateral_rate"] > 0.001):
         print("FAIL: cleaning baseline regressed", file=sys.stderr)
         return 1

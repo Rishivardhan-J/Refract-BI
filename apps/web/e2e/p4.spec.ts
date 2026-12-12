@@ -38,7 +38,7 @@ test("ask → pin → filter → chat edit → share", async ({ page, browser })
   await page.getByRole("button", { name: /region:/i }).click();
   await page.getByRole("checkbox", { name: "West" }).check();
   const byRegion = page.getByRole("article", { name: "Total amount by region" });
-  await byRegion.getByRole("button", { name: "Data", exact: true }).click();
+  await byRegion.getByRole("button", { name: /as a data table/ }).click();
   await expect(byRegion.locator("tbody tr")).toHaveCount(1);
   await expect(byRegion.locator("tbody")).toContainText("West");
   await page.getByRole("button", { name: "Clear all" }).click();

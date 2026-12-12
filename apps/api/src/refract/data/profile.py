@@ -2,8 +2,10 @@
 from pathlib import Path
 from typing import Any, Literal
 
-import duckdb
 from pydantic import BaseModel
+
+from . import pii as pii_mod
+from .duck import locked_connection, quote_literal
 
 Kind = Literal["numeric", "temporal", "boolean", "categorical", "text"]
 NUMERIC = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UBIGINT", "UINTEGER",
@@ -22,6 +24,7 @@ class ColumnProfile(BaseModel):
     top_values: list[Any] = []
     looks_like_id: bool = False
     suggestion: str | None = None  # e.g. text column that parses as dates (used by P3 cleaning)
+    pii: str | None = None  # personal-data kind (email, phone, name, ...) from data/pii.py; None = not flagged
 
 
 class DatasetProfile(BaseModel):
@@ -55,9 +58,9 @@ def _jsonable(v: Any) -> Any:
 
 
 def profile_parquet(path: Path, sample_n: int = 5) -> DatasetProfile:
-    con = duckdb.connect(":memory:")
+    con = locked_connection([path])
     try:
-        src = f"read_parquet('{path}')"
+        src = f"read_parquet({quote_literal(str(path))})"
         rows = con.execute(f"SELECT COUNT(*) FROM {src}").fetchone()[0]
         dups = rows - con.execute(f"SELECT COUNT(*) FROM (SELECT DISTINCT * FROM {src})").fetchone()[0]
         desc = con.execute(f"DESCRIBE SELECT * FROM {src}").fetchall()
@@ -99,10 +102,15 @@ def profile_parquet(path: Path, sample_n: int = 5) -> DatasetProfile:
                 and distinct >= 0.95 * max(rows - nulls, 1)
             ) or (kind == "numeric" and dtype.upper().startswith(("INT", "BIGINT", "UBIGINT"))
                   and distinct == rows and name.endswith("id"))
+            pii_kind = None
+            if kind in ("categorical", "text", "numeric") or dtype.upper() == "VARCHAR":
+                sample = [r[0] for r in con.execute(
+                    f"SELECT DISTINCT {q}::VARCHAR FROM {src} WHERE {q} IS NOT NULL LIMIT 200").fetchall()]
+                pii_kind = pii_mod.classify(name, sample if dtype.upper() == "VARCHAR" else [])
             cols.append(ColumnProfile(
                 name=name, dtype=dtype, kind=kind, null_count=nulls, distinct_count=distinct,
                 min=_jsonable(mn), max=_jsonable(mx), mean=mean, top_values=top,
-                looks_like_id=is_id, suggestion=suggestion,
+                looks_like_id=is_id, suggestion=suggestion, pii=pii_kind,
             ))
         cur = con.execute(f"SELECT * FROM {src} LIMIT {sample_n}")
         names = [d[0] for d in cur.description]

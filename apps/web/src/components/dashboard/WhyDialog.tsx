@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { startTileWhy, streamRun, type CrossFilter, type FilterValues, type RunEvent, type WhyEvent } from "../../lib/api";
+import { useDialogFocus } from "../../lib/a11y";
 import { WhyView } from "../WhyView";
 
 type State = { status: "running"; steps: string[] } | { status: "done"; why: WhyEvent; runId: string } | { status: "message"; text: string; error: boolean };
@@ -24,19 +25,14 @@ export function WhyDialog({ dashId, tileId, title, filters, cross, onClose }: {
     }).catch((err: Error) => live && setS({ status: "message", text: err.message, error: true }));
     return () => { live = false; stop(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    ref.current?.focus();
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose]);
+  useDialogFocus(ref, onClose);
 
   return (
     <div className="fixed inset-0 z-40 flex items-start justify-center overflow-auto bg-black/40 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Why did ${title} change?`}
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="why-dialog-title"
         className="mt-8 w-full max-w-2xl rounded-xl border border-border bg-surface p-4 shadow-xl outline-none">
         <div className="flex items-start justify-between gap-2">
-          <h3 className="text-sm font-medium text-muted">Why did “{title}” change?</h3>
+          <h3 id="why-dialog-title" className="text-sm font-medium text-muted">Why did “{title}” change?</h3>
           <button onClick={onClose} aria-label="Close" className="rounded px-2 text-muted hover:bg-surface-2">✕</button>
         </div>
         {s.status === "running" && <ol role="status" className="mt-2 space-y-1 text-sm text-muted">{s.steps.map((x) => <li key={x}>… {x}</li>)}{s.steps.length === 0 && <li>… Starting</li>}</ol>}

@@ -6,20 +6,23 @@ import shutil
 import threading
 import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 import sqlalchemy as sa
 from pydantic import BaseModel, Field, model_validator
 
+from ..config import settings
 from ..db import ensure_workspace, session
 from ..db.engine import advisory_lock, now_iso
 from ..db.models import DatasetRow, DatasetVersionRow
 from .clean.ops import OpError, parse_op, read_schema, run_op
 from .compiler import compile_ir
+from .duck import locked_connection, quote_literal
 from .ingest import ingest_bytes, table_name
 from .profile import DatasetProfile, profile_parquet
-from .semantic import SemanticLayer, infer_semantic_layer
+from .semantic import SemanticLayer, apply_privacy, infer_semantic_layer
 from .storage import dataset_key, storage
 
 
@@ -82,6 +85,8 @@ class Dataset(BaseModel):
     profile: DatasetProfile
     semantic: SemanticLayer
     history: list[HistoryEntry] = []
+    expires_at: str | None = None  # uploads expire (REFRACT_DATASET_TTL_DAYS); None = kept until deleted
+    privacy: dict[str, bool] = {}  # column -> owner allows example values to be sent to the AI (True) or not (False)
     workspace_id: str = Field(default="", exclude=True)  # never serialised to clients
 
     @model_validator(mode="after")
@@ -109,7 +114,8 @@ def _load(s, row: DatasetRow) -> Dataset:
     profile = DatasetProfile.model_validate(prof) if prof else profile_parquet(parquet_path(row.id, row.version))
     return Dataset(id=row.id, name=row.name, table=row.table_name, version=row.version, profile=profile,
                    semantic=SemanticLayer.model_validate(row.semantic),
-                   history=[HistoryEntry.model_validate(e) for e in entries], workspace_id=row.workspace_id)
+                   history=[HistoryEntry.model_validate(e) for e in entries], workspace_id=row.workspace_id,
+                   expires_at=row.expires_at, privacy=dict(row.privacy or {}))
 
 
 def get(ws: str, ds_id: str) -> Dataset | None:
@@ -136,9 +142,13 @@ def save(ds: Dataset) -> None:
             raise NotFound("dataset not found")
         if row is None:
             row = DatasetRow(id=ds.id, workspace_id=ds.workspace_id, created_at=_now())
+            if settings.dataset_ttl_days > 0 and ds.expires_at is None:
+                ds.expires_at = (datetime.now(UTC) + timedelta(days=settings.dataset_ttl_days)).isoformat(timespec="seconds")
             s.add(row)
         row.name, row.table_name, row.version = ds.name, ds.table, ds.version
+        apply_privacy(ds.semantic, ds.profile, ds.privacy)  # keep each dimension's `private` flag current
         row.semantic = ds.semantic.model_dump(mode="json")
+        row.privacy, row.expires_at = dict(ds.privacy), ds.expires_at
         row.updated_at = _now()
         s.flush()
         have = {v.version: v for v in s.scalars(sa.select(DatasetVersionRow)
@@ -200,6 +210,17 @@ def _finish(ws: str, ds_id: str, filename: str, out: Path) -> Dataset:
                                        raw_rows=prof.row_count, filename=filename)])
     save(ds)
     return ds
+
+
+def set_privacy(ws: str, ds_id: str, column: str, share_examples: bool) -> Dataset:
+    """Owner's choice for one column: may example values be sent to the AI? (Flagged columns default to no.)"""
+    with _locked(ds_id):
+        ds = _need(ws, ds_id)
+        if column not in {c.name for c in ds.profile.columns}:
+            raise StoreError(f"no such column: {column}")
+        ds.privacy[column] = share_examples
+        save(ds)
+        return ds
 
 
 def remember_choice(ws: str, ds_id: str, question: str, ir, mark_hint: str | None, term: str | None) -> Dataset | None:
@@ -418,11 +439,9 @@ def refresh(ws: str, ds_id: str, raw: bytes, filename: str) -> tuple[Dataset | N
 
 
 def read_rows(path: Path) -> int:
-    import duckdb
-
-    con = duckdb.connect(":memory:")
+    con = locked_connection([path])
     try:
-        return int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{str(path).replace(chr(39), chr(39) * 2)}')").fetchone()[0])
+        return int(con.execute(f"SELECT COUNT(*) FROM read_parquet({quote_literal(str(path))})").fetchone()[0])
     finally:
         con.close()
 

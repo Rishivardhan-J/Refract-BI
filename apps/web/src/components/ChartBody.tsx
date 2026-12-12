@@ -41,7 +41,7 @@ export function ChartBody({ data, height = 260, fit = false, kpiClass = "py-4 te
   if (spec) {
     return (
       <div className={`w-full ${pickField ? "cursor-pointer" : ""}`} style={{ minHeight: fit ? undefined : height, height: fit ? height : undefined }} role="img"
-        aria-label={label ? `${label}: chart. A data table is available under View data.` : "Chart"}>
+        aria-label={`${label ?? "Chart"}: ${chart.mark} chart of ${rows.length} row${rows.length === 1 ? "" : "s"} (${columns.join(", ")}). The same numbers are available as a table: use View data.`}>
         <Suspense fallback={<p className="text-sm text-muted">Loading chart…</p>}>
           <VegaLite spec={spec as never} actions={false} style={{ width: "100%" }}
             onNewView={(view) => {

@@ -9,10 +9,11 @@ from typing import Annotated, Any, Literal
 import duckdb
 from pydantic import BaseModel, Field, TypeAdapter
 
+from ..duck import locked_connection
 from ..ingest import snake
 
 DATE_FORMATS = ["%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y", "%d-%m-%Y", "%m-%d-%Y",
-                "%d-%b-%Y", "%d %b %Y", "%b %d, %Y", "%B %d, %Y"]
+                "%d-%b-%Y", "%d %b %Y", "%b %d, %Y", "%B %d, %Y", "%d.%m.%Y", "%Y.%m.%d"]
 _FMT_OK = re.compile(r"^[%A-Za-z0-9 /\-.:,]{2,30}$")
 _DTYPE_OK = re.compile(r"^[A-Z0-9_(), ]+$")
 _INT = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UBIGINT", "UINTEGER", "USMALLINT", "UTINYINT")
@@ -307,7 +308,7 @@ def _j(v: Any) -> Any:
 
 
 def read_schema(path: Path) -> Schema:
-    con = duckdb.connect(":memory:")
+    con = locked_connection([path])
     try:
         return [(r[0], r[1]) for r in con.execute(
             f"DESCRIBE SELECT * FROM read_parquet({lit(str(path))})").fetchall()]
@@ -317,7 +318,7 @@ def read_schema(path: Path) -> Schema:
 
 def run_op(src: Path, dst: Path, op: _Op, samples_n: int = 5) -> OpPreview:
     """Apply `op` to the Parquet at `src`, write the result to `dst`, and describe what changed."""
-    con = duckdb.connect(":memory:")
+    con = locked_connection([src], writable_dirs=[dst.parent])
     try:
         con.execute(f"CREATE VIEW src AS SELECT * FROM read_parquet({lit(str(src))})")
         schema = [(r[0], r[1]) for r in con.execute("DESCRIBE SELECT * FROM src").fetchall()]

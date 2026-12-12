@@ -6,7 +6,9 @@ from typing import Any
 from ..agent.interpreter import RuleInterpreter, get_interpreter
 from ..agent.runs import Run
 from ..data.compiler import CompileError
+from ..data.pii import hidden_columns
 from ..data.store import Dataset, parquet_path
+from ..llm import ensure_budget
 from ..spec import QueryIR
 from .drivers import WhyError, analyse, asked_direction, strip_why
 from .narrate import narrate
@@ -36,6 +38,11 @@ def _ir_for(ds: Dataset, run: Run, question: str) -> tuple[QueryIR | None, list[
 def run_why(ds: Dataset, run: Run, ir: QueryIR | None = None, point: str | None = None,
             periods: dict[str, str] | None = None) -> None:
     """Emit steps, then exactly one terminal event: `why`, `clarify` or `error`."""
+    with ensure_budget(run.workspace_id, run.id):
+        _run_why(ds, run, ir, point, periods)
+
+
+def _run_why(ds: Dataset, run: Run, ir: QueryIR | None, point: str | None, periods: dict[str, str] | None) -> None:
     try:
         run.emit("step", name="why", status="running", label="Working out what changed")
         notes: list[str] = []
@@ -56,7 +63,7 @@ def run_why(ds: Dataset, run: Run, ir: QueryIR | None = None, point: str | None 
         res.assumptions = notes
         run.emit("step", name="why", status="done", label=f"Compared {res.previous.label} with {res.current.label}")
         run.emit("step", name="narrate", status="running", label="Writing it up")
-        res = narrate(res)
+        res = narrate(res, hidden=hidden_columns(ds.profile.columns, ds.privacy))
         data: dict[str, Any] = res.model_dump()
         run.emit("why", question=run.question, dataset_version=ds.version, ir=ir.model_dump(), result=data)
     except WhyError as e:

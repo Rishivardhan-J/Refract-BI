@@ -104,7 +104,7 @@ function TileCard({ tile, index, res, loading, kinds, editable, cross, selected,
         <h3 className="min-w-0 truncate text-sm font-medium" title={title}><span className="mr-1.5 text-xs font-normal text-muted">#{index}</span>{title}</h3>
         <div className="no-drag flex shrink-0 items-center">
           {rows.length > 0 && (
-            <button onClick={() => setAsTable((x) => !x)} aria-pressed={asTable} aria-label="Data" title={asTable ? "Show the chart" : "Show the data table"} className={ib}>
+            <button onClick={() => setAsTable((x) => !x)} aria-pressed={asTable} aria-label={`Show ${title} as a data table`} title={asTable ? "Show the chart" : "Show the data table"} className={ib}>
               {asTable ? icons.chart : icons.table}</button>)}
           {rows.length > 0 && (
             <Popover bare align="right" ariaLabel={`Export ${title}`} title="Export" className={ib} label={icons.more}>

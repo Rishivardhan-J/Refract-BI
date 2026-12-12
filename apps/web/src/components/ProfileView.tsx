@@ -1,8 +1,14 @@
-import type { Dataset } from "../lib/api";
+import { useMutation } from "@tanstack/react-query";
+import { setPrivacy, type Dataset } from "../lib/api";
+import { useApp } from "../lib/store";
 import { fmt } from "../lib/vega";
 
 export function ProfileView({ ds }: { ds: Dataset }) {
   const { profile, semantic } = ds;
+  const update = useApp((s) => s.updateDataset);
+  const toggle = useMutation({ mutationFn: ({ column, share }: { column: string; share: boolean }) => setPrivacy(ds.id, column, share), onSuccess: update });
+  const hidden = new Set(semantic.dimensions.filter((d) => d.private).map((d) => d.name));
+  const personal = profile.columns.filter((c) => c.pii || ds.privacy?.[c.name] === false);
   return (
     <section aria-label="Dataset profile" className="rounded-xl border border-border bg-surface p-4">
       <h2 className="text-sm font-semibold text-muted">PROFILE</h2>
@@ -19,7 +25,8 @@ export function ProfileView({ ds }: { ds: Dataset }) {
           <tbody>
             {profile.columns.map((c) => (
               <tr key={c.name} className="border-t border-border">
-                <td className="py-1 pr-2 font-medium">{c.name}</td>
+                <td className="py-1 pr-2 font-medium">{c.name}
+                  {c.pii && <span className="ml-1 rounded bg-surface-2 px-1 text-[10px] font-normal text-danger" title={`Looks like personal data (${c.pii.replace("_", " ")})`}>personal</span>}</td>
                 <td className="pr-2 text-muted">{c.kind}{c.suggestion ? ` · looks like ${c.suggestion.replace("_", " ")}` : ""}</td>
                 <td className="pr-2">{fmt(c.null_count)}</td>
                 <td>{fmt(c.distinct_count)}</td>
@@ -28,6 +35,24 @@ export function ProfileView({ ds }: { ds: Dataset }) {
           </tbody>
         </table>
       </div>
+      {personal.length > 0 && (
+        <div className="mt-3 rounded-lg border border-border p-2.5" role="group" aria-label="Personal data">
+          <h3 className="text-xs font-semibold text-muted">PERSONAL DATA</h3>
+          <p className="mt-1 text-xs text-muted">These columns look personal. Their example values are never sent to the AI unless you allow it.
+            Totals, charts and filters on these columns work as usual.</p>
+          <ul className="mt-1.5 space-y-1">
+            {personal.map((c) => (
+              <li key={c.name} className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium">{c.name}</span>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={!hidden.has(c.name)} disabled={toggle.isPending}
+                    onChange={(e) => toggle.mutate({ column: c.name, share: e.target.checked })} />
+                  Send examples to the AI
+                </label>
+              </li>))}
+          </ul>
+          {toggle.isError && <p role="alert" className="mt-1 text-xs text-danger">{(toggle.error as Error).message}</p>}
+        </div>)}
       <h3 className="mt-3 text-xs font-semibold text-muted">METRICS REFRACT UNDERSTANDS</h3>
       <div className="mt-1 flex flex-wrap gap-1">
         {semantic.metrics.map((m) => (

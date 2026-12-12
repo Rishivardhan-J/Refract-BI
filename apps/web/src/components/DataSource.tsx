@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
-import { getDataset, listDatasets, loadSample, uploadDataset } from "../lib/api";
+import { useRef, useState } from "react";
+import { deleteDataset, getDataset, listDatasets, loadSample, uploadDataset } from "../lib/api";
 import { useApp } from "../lib/store";
 
 export function DataSource() {
@@ -17,8 +17,17 @@ export function DataSource() {
   const upload = useMutation({ mutationFn: uploadDataset, onSuccess: onDone });
   const sample = useMutation({ mutationFn: loadSample, onSuccess: onDone });
   const open = useMutation({ mutationFn: getDataset, onSuccess: (d) => setDataset(d) });
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const remove = useMutation({
+    mutationFn: deleteDataset,
+    onSuccess: (_r, id) => {
+      setConfirming(null);
+      if (current?.id === id) setDataset(null);
+      qc.invalidateQueries({ queryKey: ["datasets"] });
+    },
+  });
   const busy = upload.isPending || sample.isPending;
-  const err = (upload.error ?? sample.error ?? open.error) as Error | null;
+  const err = (upload.error ?? sample.error ?? open.error ?? remove.error) as Error | null;
 
   return (
     <section aria-label="Data source" className="rounded-xl border border-border bg-surface p-4">
@@ -48,11 +57,21 @@ export function DataSource() {
       {list.data && list.data.length > 0 && (
         <ul className="mt-3 space-y-1">
           {list.data.slice(0, 6).map((d) => (
-            <li key={d.id}>
+            <li key={d.id} className="flex items-center gap-1">
               <button onClick={() => open.mutate(d.id)} aria-current={current?.id === d.id}
-                className={`w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-2 ${current?.id === d.id ? "bg-surface-2 font-medium" : ""}`}>
-                {d.name} <span className="text-muted">· {d.rows.toLocaleString()} rows</span>
+                className={`min-w-0 flex-1 rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-2 ${current?.id === d.id ? "bg-surface-2 font-medium" : ""}`}>
+                <span className="block truncate">{d.name} <span className="text-muted">· {d.rows.toLocaleString()} rows</span></span>
               </button>
+              {confirming === d.id ? (
+                <span className="flex shrink-0 items-center gap-1 text-xs">
+                  <button onClick={() => remove.mutate(d.id)} disabled={remove.isPending}
+                    className="rounded border border-danger px-1.5 py-0.5 text-danger" aria-label={`Confirm deleting ${d.name}`}>Delete</button>
+                  <button onClick={() => setConfirming(null)} className="rounded border border-border px-1.5 py-0.5">Keep</button>
+                </span>
+              ) : (
+                <button onClick={() => setConfirming(d.id)} aria-label={`Delete ${d.name} and everything built on it`}
+                  title="Delete this dataset, its dashboards, share links and history" className="shrink-0 rounded px-1.5 py-1 text-xs text-muted hover:bg-surface-2 hover:text-danger">Delete</button>
+              )}
             </li>
           ))}
         </ul>

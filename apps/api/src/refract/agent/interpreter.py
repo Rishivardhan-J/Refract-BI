@@ -3,7 +3,6 @@
 An interpretation carries one primary reading plus up to two `alternatives` when the question is
 genuinely ambiguous; the graph turns those into the refraction view instead of guessing."""
 import json
-import os
 import re
 from typing import Protocol
 
@@ -11,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..config import settings
 from ..data.semantic import SemanticLayer
+from ..llm import generate, llm_available, make_client, untrusted
 from ..spec import IRFilter, IRSort, QueryIR
 
 REFRACT_THRESHOLD = 0.5  # ambiguity at/above which distinct readings are shown side by side
@@ -115,16 +115,16 @@ Rules:
 - State any assumption you make in `assumptions`."""
 
 
-def _layer_json(layer: SemanticLayer) -> str:
+def _layer_obj(layer: SemanticLayer) -> dict:
     cols = sorted({d.name for d in layer.dimensions} | {m.column for m in layer.metrics if m.column})
-    return json.dumps({
+    return {
         "table": layer.table,
         "columns": cols,
         "metrics": [{"name": m.name, "label": m.label, "synonyms": m.synonyms[:6]} for m in layer.metrics],
-        "dimensions": [{"name": d.name, "label": d.label, "kind": d.kind, "examples": d.sample_values[:6]}
+        "dimensions": [{"name": d.name, "label": d.label, "kind": d.kind, "examples": [] if d.private else d.sample_values[:6]}
                        for d in layer.dimensions],
         "time_column": layer.time_column,
-    })
+    }
 
 
 def _filter(f: LLMFilter) -> IRFilter:
@@ -175,39 +175,17 @@ def _to_interpretation(r: LLMInterpretation, layer: SemanticLayer, source: str) 
     )
 
 
-def make_client():
-    """Gemini client (reads GEMINI_API_KEY / GOOGLE_API_KEY) that retries transient 429/5xx errors."""
-    from google import genai
-    from google.genai import types
-
-    return genai.Client(http_options=types.HttpOptions(
-        retry_options=types.HttpRetryOptions(attempts=4, initial_delay=1.0, max_delay=10.0)))
-
-
 class GeminiInterpreter:
     def __init__(self) -> None:
         self.client = make_client()
 
     def interpret(self, question: str, layer: SemanticLayer, feedback: str | None = None) -> Interpretation:
-        from google.genai import types
-
-        contents = (f"<semantic_layer>{_layer_json(layer)}</semantic_layer>\n"
-                    f"<question>{question}</question>")
+        contents = untrusted("semantic_layer", _layer_obj(layer)) + "\n" + untrusted("question", question)
         if feedback:
-            contents += (f"\n<previous_attempt_error>{feedback}</previous_attempt_error>\n"
-                         "Your previous attempt failed. Produce a corrected reading.")
-        resp = self.client.models.generate_content(
-            model=settings.llm_model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM,
-                response_mime_type="application/json",
-                response_schema=LLMInterpretation,
-                temperature=0,
-                max_output_tokens=3000,
-            ),
-        )
-        parsed = resp.parsed
+            contents += ("\n" + untrusted("previous_attempt_error", feedback) +
+                         "\nYour previous attempt failed. Produce a corrected reading.")
+        parsed = generate(self.client, "interpret", system=SYSTEM, contents=contents,
+                          schema=LLMInterpretation, max_tokens=3000)
         if not isinstance(parsed, LLMInterpretation):
             raise TypeError("model returned no structured output (blocked or malformed)")
         return _to_interpretation(parsed, layer, source=settings.llm_model)
@@ -274,12 +252,6 @@ class RuleInterpreter:
             ir=build(tied[0][1]), label=label(tied[0][1]), confidence=0.6, source="rules",
             ambiguity=0.6 if alts else 0.0, ambiguous_term=tied[0][2] if alts else None, alternatives=alts,
             assumptions=["Interpreted with keyword matching (no LLM configured)."])
-
-
-def llm_available() -> bool:
-    if not settings.llm_enabled:
-        return False
-    return bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
 
 
 def get_interpreter() -> Interpreter:

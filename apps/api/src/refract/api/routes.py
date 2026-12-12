@@ -5,34 +5,64 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+import sqlalchemy as sa
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sse_starlette.sse import EventSourceResponse
 
 from .. import __version__
-from ..agent import runs
+from ..agent import dispatch, runs
 from ..agent.cleaner import CleaningPlan, plan_cleaning
-from ..agent.graph import run_ask
 from ..agent.interpreter import Interpretation, llm_available
-from ..analysis.run import run_why
 from ..analysis.suggest import suggest
-from ..data import store
+from ..config import settings
+from ..data import lifecycle, store
 from ..data.clean.ops import OpError
 from ..data.ingest import IngestError
+from ..llm import budget
 from ..samples import SAMPLES
+from ..sandbox.executor import sandbox_ready
 from ..spec import DashboardSpec, QueryIR
-from .auth import Principal, auth_mode, principal
+from . import limits
+from .auth import Principal, auth_mode
 
 router = APIRouter()
 
 
 @router.get("/health")
 def health() -> dict[str, object]:
+    """Liveness: the process is up. Cheap and unauthenticated; `/ready` checks the things a request depends on."""
     return {"status": "ok", "version": __version__, "llm": llm_available(), "auth": auth_mode()}
 
 
+@router.get("/ready")
+def ready() -> dict[str, object]:
+    checks: dict[str, bool] = {}
+    try:
+        from ..db import session as db_session
+
+        with db_session() as s:
+            s.execute(sa.text("SELECT 1"))
+        checks["database"] = True
+    except Exception:
+        checks["database"] = False
+    try:
+        root = Path(settings.data_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=root):
+            pass
+        checks["storage"] = True
+    except OSError:
+        checks["storage"] = False
+    checks["sandbox"] = sandbox_ready()
+    ok = all(checks.values())
+    if not ok:
+        raise HTTPException(status_code=503, detail={"status": "unavailable", "checks": checks})
+    return {"status": "ready", "checks": checks}
+
+
 @router.post("/spec/validate")
-def validate_spec(payload: dict, _: Principal = Depends(principal)) -> dict[str, bool]:
+def validate_spec(payload: dict, _: Principal = limits.DEFAULT) -> dict[str, bool]:
     """Validate a dashboard spec; the client uses this for round-trip checks."""
     try:
         DashboardSpec.model_validate(payload)
@@ -46,16 +76,34 @@ def _summary(ds: store.Dataset) -> dict:
 
 
 @router.post("/datasets", status_code=201)
-async def upload_dataset(file: Annotated[UploadFile, File()], p: Principal = Depends(principal)) -> store.Dataset:
-    raw = await file.read()
+async def upload_dataset(file: Annotated[UploadFile, File()],
+                         p: Principal = limits.UPLOAD) -> store.Dataset:
     try:
+        raw = await limits.read_upload(file)
         return await asyncio.to_thread(store.create_from_upload, p.workspace_id, raw, file.filename or "data.csv")
     except IngestError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
+class PrivacyBody(BaseModel):
+    column: str = Field(min_length=1, max_length=200)
+    share_examples: bool
+
+
+@router.patch("/datasets/{ds_id}/privacy")
+async def set_privacy(ds_id: str, body: PrivacyBody, p: Principal = limits.DEFAULT) -> store.Dataset:
+    """Allow (or stop) sending example values of one column to the AI. Personal-data columns default to off."""
+    return await asyncio.to_thread(_guard, store.set_privacy, p.workspace_id, ds_id, body.column, body.share_examples)
+
+
+@router.delete("/datasets/{ds_id}")
+async def delete_dataset(ds_id: str, p: Principal = limits.DEFAULT) -> dict[str, int]:
+    """Delete the dataset and everything derived from it: versions, dashboards, share links, runs, feedback, files."""
+    return await asyncio.to_thread(_guard, lifecycle.delete_dataset, p.workspace_id, ds_id)
+
+
 @router.post("/datasets/sample/{name}", status_code=201)
-async def load_sample(name: str, p: Principal = Depends(principal)) -> store.Dataset:
+async def load_sample(name: str, p: Principal = limits.DEFAULT) -> store.Dataset:
     fn = SAMPLES.get(name)
     if fn is None:
         raise HTTPException(status_code=404, detail="unknown sample")
@@ -72,12 +120,12 @@ async def load_sample(name: str, p: Principal = Depends(principal)) -> store.Dat
 
 
 @router.get("/datasets")
-def list_datasets(p: Principal = Depends(principal)) -> list[dict]:
+def list_datasets(p: Principal = limits.DEFAULT) -> list[dict]:
     return [_summary(d) for d in store.list_all(p.workspace_id)]
 
 
 @router.get("/datasets/{ds_id}")
-def get_dataset(ds_id: str, p: Principal = Depends(principal)) -> store.Dataset:
+def get_dataset(ds_id: str, p: Principal = limits.DEFAULT) -> store.Dataset:
     ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
@@ -99,11 +147,16 @@ def _guard(fn, *a):
 
 
 @router.post("/datasets/{ds_id}/clean/plan")
-async def clean_plan(ds_id: str, p: Principal = Depends(principal)) -> CleaningPlan:
+async def clean_plan(ds_id: str, p: Principal = limits.LLM) -> CleaningPlan:
     ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
-    return await asyncio.to_thread(plan_cleaning, ds)
+
+    def plan() -> CleaningPlan:
+        with budget(p.workspace_id):
+            return plan_cleaning(ds)
+
+    return await asyncio.to_thread(plan)
 
 
 class ApplyBody(BaseModel):
@@ -112,22 +165,22 @@ class ApplyBody(BaseModel):
 
 
 @router.post("/datasets/{ds_id}/clean/apply")
-async def clean_apply(ds_id: str, body: ApplyBody, p: Principal = Depends(principal)) -> store.Dataset:
+async def clean_apply(ds_id: str, body: ApplyBody, p: Principal = limits.DEFAULT) -> store.Dataset:
     return await asyncio.to_thread(_guard, store.apply_ops, p.workspace_id, ds_id, body.ops, body.base_version)
 
 
 @router.post("/datasets/{ds_id}/undo")
-async def undo_dataset(ds_id: str, p: Principal = Depends(principal)) -> store.Dataset:
+async def undo_dataset(ds_id: str, p: Principal = limits.DEFAULT) -> store.Dataset:
     return await asyncio.to_thread(_guard, store.undo, p.workspace_id, ds_id)
 
 
 @router.post("/datasets/{ds_id}/redo")
-async def redo_dataset(ds_id: str, p: Principal = Depends(principal)) -> store.Dataset:
+async def redo_dataset(ds_id: str, p: Principal = limits.DEFAULT) -> store.Dataset:
     return await asyncio.to_thread(_guard, store.redo, p.workspace_id, ds_id)
 
 
 @router.get("/datasets/{ds_id}/recipe")
-def get_recipe(ds_id: str, p: Principal = Depends(principal)) -> store.Recipe:
+def get_recipe(ds_id: str, p: Principal = limits.DEFAULT) -> store.Recipe:
     ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
@@ -135,13 +188,24 @@ def get_recipe(ds_id: str, p: Principal = Depends(principal)) -> store.Recipe:
 
 
 @router.post("/datasets/{ds_id}/refresh")
-async def refresh_dataset(ds_id: str, file: Annotated[UploadFile, File()], p: Principal = Depends(principal)) -> dict:
+async def refresh_dataset(ds_id: str, file: Annotated[UploadFile, File()],
+                          p: Principal = limits.UPLOAD) -> dict:
     """Replay the recipe on a new export. 409 with the report if the data contract is broken."""
-    raw = await file.read()
+    try:
+        raw = await limits.read_upload(file)
+    except IngestError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     ds, report = await asyncio.to_thread(_guard, store.refresh, p.workspace_id, ds_id, raw, file.filename or "data.csv")
     if ds is None:
         raise HTTPException(status_code=409, detail=report.model_dump())
     return {"dataset": ds.model_dump(), "report": report.model_dump()}
+
+
+def _capacity(ws: str) -> None:
+    try:
+        runs.check_capacity(ws)
+    except runs.TooManyRuns as e:
+        raise HTTPException(status_code=429, detail=str(e), headers={"Retry-After": "5"}) from e
 
 
 class AskBody(BaseModel):
@@ -149,12 +213,13 @@ class AskBody(BaseModel):
 
 
 @router.post("/datasets/{ds_id}/ask", status_code=202)
-async def ask(ds_id: str, body: AskBody, p: Principal = Depends(principal)) -> dict[str, str]:
+async def ask(ds_id: str, body: AskBody, p: Principal = limits.LLM) -> dict[str, str]:
     ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
-    run = runs.create(p.workspace_id, ds_id, body.question.strip())
-    asyncio.get_running_loop().run_in_executor(None, run_ask, ds, run)
+    _capacity(p.workspace_id)
+    run = runs.create(p.workspace_id, ds_id, body.question.strip(), request=dispatch.ask_request(None))
+    dispatch.start_ask(ds, run)
     return {"run_id": run.id}
 
 
@@ -184,13 +249,15 @@ def start_why(ws: str, ds: store.Dataset, body: WhyBody, question: str | None = 
     if q is None and body.ir is not None:
         m = layer.metric(body.ir.metrics[0])
         q = f"Why did {(m.label if m else body.ir.metrics[0]).lower()} change?"
-    run = runs.create(ws, ds.id, (q or "")[:500])
-    asyncio.get_running_loop().run_in_executor(None, run_why, ds, run, body.ir, body.point, body.periods)
+    _capacity(ws)
+    run = runs.create(ws, ds.id, (q or "")[:500], kind="why",
+                      request=dispatch.why_request(body.ir, body.point, body.periods))
+    dispatch.start_why(ds, run, body.ir, body.point, body.periods)
     return run.id
 
 
 @router.post("/datasets/{ds_id}/why", status_code=202)
-async def why(ds_id: str, body: WhyBody, p: Principal = Depends(principal)) -> dict[str, str]:
+async def why(ds_id: str, body: WhyBody, p: Principal = limits.LLM) -> dict[str, str]:
     """Explain what drove the change in a metric between two periods (a run; follow it on /runs/{id}/events)."""
     ds = store.get(p.workspace_id, ds_id)
     if ds is None:
@@ -199,7 +266,7 @@ async def why(ds_id: str, body: WhyBody, p: Principal = Depends(principal)) -> d
 
 
 @router.get("/datasets/{ds_id}/suggestions")
-async def suggestions(ds_id: str, p: Principal = Depends(principal)) -> list[dict]:
+async def suggestions(ds_id: str, p: Principal = limits.DEFAULT) -> list[dict]:
     ds = store.get(p.workspace_id, ds_id)
     if ds is None:
         raise HTTPException(status_code=404, detail="dataset not found")
@@ -212,7 +279,8 @@ class ChooseBody(BaseModel):
 
 
 @router.post("/runs/{run_id}/choose", status_code=202)
-async def choose_reading(run_id: str, body: ChooseBody, p: Principal = Depends(principal)) -> dict[str, str]:
+async def choose_reading(run_id: str, body: ChooseBody,
+                         p: Principal = limits.LLM) -> dict[str, str]:
     """The user picked one reading from the refraction view: remember it and answer with it."""
     run = runs.get(p.workspace_id, run_id)
     if run is None:
@@ -229,13 +297,14 @@ async def choose_reading(run_id: str, body: ChooseBody, p: Principal = Depends(p
     seeded = Interpretation(
         ir=ir, mark_hint=cand.get("mark_hint"), confidence=1.0, source="you chose", label=cand["label"],
         assumptions=[f"You chose: {cand['label']}", *cand.get("assumptions", [])])
-    new = runs.create(p.workspace_id, ds.id, run.question)
-    asyncio.get_running_loop().run_in_executor(None, run_ask, ds, new, seeded)
+    _capacity(p.workspace_id)
+    new = runs.create(p.workspace_id, ds.id, run.question, request=dispatch.ask_request(seeded))
+    dispatch.start_ask(ds, new, seeded)
     return {"run_id": new.id}
 
 
 @router.get("/runs/{run_id}/events")
-async def run_events(run_id: str, request: Request, p: Principal = Depends(principal)):
+async def run_events(run_id: str, request: Request, p: Principal = limits.DEFAULT):
     run = runs.get(p.workspace_id, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")

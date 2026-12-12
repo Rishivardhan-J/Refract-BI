@@ -11,7 +11,7 @@ export function toVegaLite(a: Pick<Answer, "chart" | "columns" | "rows">, height
   if (!["bar", "line", "area"].includes(chart.mark) || !chart.x || !chart.y) return null;
   const values = rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]])));
   const text = css("--text", "#16191b"), muted = css("--text-muted", "#5b646b");
-  const border = css("--border", "#d9dde0"), accent = css("--accent", "#0b8a63"), danger = css("--danger", "#c2410c");
+  const border = css("--border", "#d9dde0"), accent = css("--accent", "#09794f"), danger = css("--danger", "#c2410c");
   const isTime = /date|time|month|year|day/.test(chart.x);
   const xType = isTime ? "temporal" : "nominal";
   const mark = chart.mark === "bar" ? { type: "bar", cornerRadiusEnd: 3, ...(chart.color ? {} : { color: accent }) }

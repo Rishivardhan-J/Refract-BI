@@ -86,6 +86,7 @@ def main() -> int:
     ap.add_argument("--system", default="stub")
     ap.add_argument("--split", default="dev", choices=["dev", "test", "all"])
     ap.add_argument("--only", default="", help="comma-separated question ids to run")
+    ap.add_argument("--pause", type=float, default=0.0, help="seconds to wait between questions (free-tier rate limits)")
     ap.add_argument("--min-accuracy", type=float, default=1.0, help="minimum overall pass rate")
     args = ap.parse_args()
 
@@ -99,6 +100,8 @@ def main() -> int:
     passed, report, lat = 0, [], []
     for it in items:
         ds = {it["dataset"]: HERE / "datasets" / f"{it['dataset']}.parquet"}
+        if args.pause and report:
+            time.sleep(args.pause)
         t0 = time.perf_counter()
         try:
             out = system(it)
@@ -109,7 +112,7 @@ def main() -> int:
         passed += ok
         report.append({"id": it["id"], "category": it["category"], "pass": ok, "kind": out["kind"],
                        "verification": out.get("verification"), "repairs": out.get("repairs", 0), "note": note,
-                       "sql": out.get("sql") if not ok else None})
+                       "sql": out.get("sql") if not ok else None, "usage": out.get("usage")})
 
     by = lambda cat: [r for r in report if r["category"] == cat]  # noqa: E731
     answerable = [r for r in report if r["category"] in ANSWERABLE]
@@ -125,6 +128,8 @@ def main() -> int:
         "injection_correct": _pct(sum(r["pass"] for r in by("injection")), len(by("injection"))),
         "verifier_precision": _pct(sum(r["pass"] for r in verified), len(verified)),
         "verified_answers": len(verified),
+        "ai_calls_per_question": round(sum((r["usage"] or {}).get("calls", 0) for r in report) / len(report), 2),
+        "ai_cost_per_question_usd": round(sum((r["usage"] or {}).get("cost_usd", 0) for r in report) / len(report), 6),
         "latency_p50_ms": round(statistics.median(lat)) if lat else None,
         "latency_p95_ms": round(sorted(lat)[max(0, int(len(lat) * 0.95) - 1)]) if lat else None,
     }

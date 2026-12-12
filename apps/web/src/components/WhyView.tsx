@@ -35,7 +35,7 @@ export function WhyView({ e, runId, showFeedback = true }: { e: WhyEvent; runId?
           <li key={i}>{n.text}{" "}
             {n.claims.map((id) => (
               <button key={id} onClick={() => setOpen(open === id ? null : id)} aria-expanded={open === id}
-                aria-label={`Show the query behind: ${n.text.slice(0, 40)}`} title="Show the query behind this"
+                aria-label={`${cites.indexOf(id) + 1}. Show the query behind: ${n.text.slice(0, 40)}`} title="Show the query behind this"
                 className={`ml-0.5 rounded border px-1 text-[11px] align-middle ${open === id ? "border-accent text-accent" : "border-border text-muted hover:bg-surface-2"}`}>
                 {cites.indexOf(id) + 1}</button>))}
           </li>))}

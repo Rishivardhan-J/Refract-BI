@@ -56,6 +56,14 @@ def _outcome(run: Run, strict_llm: bool = False) -> dict:
                 return {"kind": "error", "message": e.data["label"]}
     ev = run.events[-1]
     d = ev.data
+    usage = d.get("usage")  # {calls, tokens, cost_usd}: what this answer cost in model calls
+    out = _terminal(ev, d)
+    if usage:
+        out["usage"] = usage
+    return out
+
+
+def _terminal(ev, d: dict) -> dict:
     if ev.type == "answer":
         return {"kind": "sql", "sql": d["sql"], "verification": d["verification"]["status"],
                 "repairs": d.get("repairs", 0), "custom_sql": d.get("custom_sql", False)}

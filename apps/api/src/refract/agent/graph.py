@@ -15,7 +15,9 @@ from ..analysis.drivers import is_why_question
 from ..analysis.run import run_why
 from ..data.charts import choose_chart, choose_generic_chart
 from ..data.compiler import Compiled, CompileError, compile_ir
+from ..data.pii import hidden_columns
 from ..data.store import Dataset, parquet_path
+from ..llm import ensure_budget
 from ..sandbox.executor import run_query
 from ..spec import ChartSpec
 from .interpreter import Interpretation, RuleInterpreter, get_interpreter, llm_available
@@ -155,7 +157,7 @@ def build_graph(ds: Dataset, run: Run):
             v = verify(question=state["question"], ir=None if i.custom_sql else i.ir, layer=layer,
                        profile=ds.profile, path=path, columns=state["columns"], rows=state["rows"],
                        truncated=state["truncated"], explanation=state["compiled"].explanation,
-                       judge=get_judge())
+                       judge=get_judge(), hidden=sorted(hidden_columns(ds.profile.columns, ds.privacy)))
         except Exception as e:
             v = Verdict(status="unverified", reason=f"Verification could not run ({type(e).__name__}).")
         run.emit("step", name="verify", status="done", label=f"Verification: {v.status}")
@@ -257,13 +259,14 @@ def run_ask(ds: Dataset, run: Run, seeded: Interpretation | None = None) -> None
     """Execute the graph, guaranteeing the run always terminates with a terminal event.
     `seeded` skips interpretation (used when the user picked one reading in the refraction view)."""
     try:
-        if seeded is None and is_why_question(run.question):  # "why did revenue drop?" -> driver analysis
-            run_why(ds, run)
-            return
-        init: State = {"question": run.question}
-        if seeded is not None:
-            init["interp"] = seeded
-        build_graph(ds, run).invoke(init)
+        with ensure_budget(run.workspace_id, run.id):
+            if seeded is None and is_why_question(run.question):  # "why did revenue drop?" -> driver analysis
+                run_why(ds, run)
+                return
+            init: State = {"question": run.question}
+            if seeded is not None:
+                init["interp"] = seeded
+            build_graph(ds, run).invoke(init)
     except Exception as e:
         run.emit("error", message=f"Unexpected error: {type(e).__name__}")
     finally:

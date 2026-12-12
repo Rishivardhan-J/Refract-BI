@@ -22,10 +22,20 @@ services:
       # Auth: set one of these to require sign-in (see README). Unset = a single local "dev" user.
       REFRACT_AUTH_JWKS_URL: ${REFRACT_AUTH_JWKS_URL:-}
       REFRACT_AUTH_JWT_SECRET: ${REFRACT_AUTH_JWT_SECRET:-}
+      REFRACT_ENV: ${REFRACT_ENV:-development}
+      REFRACT_LOG_FORMAT: ${REFRACT_LOG_FORMAT:-json}
+      REFRACT_DATASET_TTL_DAYS: ${REFRACT_DATASET_TTL_DAYS:-0}
+      SENTRY_DSN: ${SENTRY_DSN:-}
     volumes: [apidata:/data]
     ports: ["8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
+    healthcheck:  # /api/ready checks the database, the data directory and the query sandbox
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/ready', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
 
   web:
     build:
@@ -35,7 +45,8 @@ services:
         VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
         VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-}
     ports: ["5173:80"]
-    depends_on: [api]
+    depends_on:
+      api: { condition: service_healthy }
 
 volumes:
   pgdata:
