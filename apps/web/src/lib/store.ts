@@ -11,6 +11,7 @@ export interface Turn {
   why?: WhyEvent;
   refraction?: Refraction;
   message?: string;
+  choices?: { name: string; label: string }[]; // clarify: the measures the user can pick from
 }
 
 /** Fold one run event into a turn. Pure, so the event protocol is unit-testable. */
@@ -25,7 +26,7 @@ export function applyEvent(t: Turn, e: RunEvent): Partial<Turn> {
     case "refract":
       return { status: "refract", refraction: e.data };
     case "clarify":
-      return { status: "clarify", message: e.data.message };
+      return { status: "clarify", message: e.data.message, choices: e.data.metrics?.slice(0, 6) };
     default:
       return { status: "error", message: e.data.message };
   }
@@ -38,6 +39,8 @@ interface State {
   turns: Turn[];
   tab: Tab;
   dashId: string | null; // the dashboard open in the Dashboards tab
+  tour: boolean; // the 60-second guided tour is running
+  setTour: (on: boolean) => void;
   setTab: (t: Tab) => void;
   openDashboard: (id: string) => void;
   setDashId: (id: string | null) => void;
@@ -53,10 +56,12 @@ export const useApp = create<State>((set) => ({
   turns: [],
   tab: "ask",
   dashId: null,
+  tour: false,
+  setTour: (tour) => set({ tour }),
   setTab: (tab) => set({ tab }),
   openDashboard: (dashId) => set({ dashId, tab: "dashboards" }),
   setDashId: (dashId) => set({ dashId }),
-  setDataset: (dataset) => set((s) => (s.dataset?.id === dataset?.id ? { dataset } : { dataset, turns: [], dashId: null })),
+  setDataset: (dataset) => set((s) => (s.dataset?.id === dataset?.id ? { dataset } : { dataset, turns: [], dashId: null, tour: false })),
   updateDataset: (dataset) => set({ dataset }),
   addTurn: (t) => set((s) => ({ turns: [t, ...s.turns] })),
   patchTurn: (id, p) =>

@@ -4,6 +4,7 @@ import { applyCleaning, planCleaning, type CleaningPlan, type Dataset, type Plan
 import { approvedOps, KIND_LABEL, safeIds, sampleLine } from "../lib/clean";
 import { useApp } from "../lib/store";
 import { fmt } from "../lib/vega";
+import { friendly } from "../lib/errors";
 
 function Card({ item, state, onSet }: { item: PlanItem; state: "approved" | "rejected" | "pending"; onSet: (s: "approved" | "rejected" | "pending") => void }) {
   const p = item.preview;
@@ -83,7 +84,7 @@ export function CleanPanel({ ds }: { ds: Dataset }) {
           {find.isPending ? "Looking…" : plan ? "Re-scan" : "Find issues"}
         </button>
       </div>
-      {err && <p role="alert" className="text-sm text-danger">{err.message}</p>}
+      {err && <p role="alert" className="text-sm text-danger">{friendly(err)}</p>}
       {done && <p role="status" className="rounded-lg border border-accent p-3 text-sm">{done}</p>}
       {stale && <p role="alert" className="text-sm text-danger">The dataset changed since this scan. Re-scan to review current issues.</p>}
       {plan && plan.items.length === 0 && plan.findings.length === 0 && (

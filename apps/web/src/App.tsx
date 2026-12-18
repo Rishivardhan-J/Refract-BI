@@ -9,6 +9,7 @@ import { HistoryPanel } from "./components/HistoryPanel";
 import { ProfileView } from "./components/ProfileView";
 import { SignIn } from "./components/SignIn";
 import { ThemeToggle } from "./components/ThemeToggle";
+import { Welcome } from "./components/Welcome";
 import { getHealth } from "./lib/api";
 import { initAuth, signOut, supabaseConfigured, useAuth } from "./lib/auth";
 import { likelyIssues } from "./lib/clean";
@@ -18,7 +19,11 @@ import { useApp } from "./lib/store";
 const TABS = [["ask", "Ask"], ["clean", "Clean"], ["dashboards", "Dashboards"], ["feedback", "Feedback"]] as const;
 
 export default function App() {
-  const health = useQuery({ queryKey: ["health"], queryFn: getHealth, retry: false });
+  const health = useQuery({
+    queryKey: ["health"], queryFn: getHealth, retry: false,
+    refetchInterval: (q) => (q.state.status === "error" ? 5000 : false), // an API that was down comes back by itself
+  });
+  const budgetSpent = useApp((s) => s.turns.some((t) => t.answer?.usage?.degraded));
   const ds = useApp((s) => s.dataset);
   const tab = useApp((s) => s.tab);
   const setTab = useApp((s) => s.setTab);
@@ -42,8 +47,16 @@ export default function App() {
         <h1 className="text-xl font-semibold">Refract <span className="text-accent">BI</span></h1>
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted" role="status">
-            {health.isPending ? "checking…" : health.isError ? <span className="text-danger">API offline</span>
-              : `API v${health.data.version} · ${health.data.llm ? "Gemini on" : "keyword mode"}`}
+            {health.isPending ? "checking…" : health.isError ? (
+              <span className="text-danger">API offline <button onClick={() => void health.refetch()} className="underline">Retry</button></span>
+            ) : (
+              <>
+                {`API v${health.data.version} · `}
+                {health.data.llm && !budgetSpent ? "Gemini on" : (
+                  <span title={budgetSpent ? "The AI budget for today is used up, so questions are answered by keyword matching until it resets."
+                    : "No AI key is set. Simple questions about measures, groups and dates still work; free-form ones may need rewording."}>
+                    {budgetSpent ? "AI budget used up: keyword mode" : "keyword mode"}</span>)}
+              </>)}
           </span>
           {needsAuth && auth.email && (
             <span className="flex items-center gap-2 text-xs text-muted">{auth.email}
@@ -52,7 +65,7 @@ export default function App() {
         </div>
       </header>
       <main id="main" tabIndex={-1} className="grid flex-1 gap-4 outline-none md:grid-cols-[320px_1fr]">
-        <div className={`min-w-0 space-y-4 ${ds ? "order-last md:order-none" : ""}`}>
+        <div className="order-last min-w-0 space-y-4 md:order-none">
           <DataSource />
           {ds && <ProfileView ds={ds} />}
           {ds && <HistoryPanel ds={ds} />}
@@ -79,10 +92,7 @@ export default function App() {
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border p-10 text-center">
-            <p className="text-2xl font-semibold">One question in. Every view out.</p>
-            <p className="text-muted">Upload a file or load the sample data to start asking.</p>
-          </div>
+          <Welcome />
         )}
       </main>
     </div>

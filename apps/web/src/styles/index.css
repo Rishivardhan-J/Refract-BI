@@ -12,6 +12,7 @@
   --accent: #09794f; /* 4.8:1 or better on every light surface (WCAG AA for text) */
   --accent-contrast: #ffffff;
   --danger: #c2410c;
+  --warn: #8a4b08; /* amber, 6:1+ on every light surface */
 }
 .dark {
   --bg: #0c0d0e;
@@ -23,6 +24,7 @@
   --accent: #2fd49f;
   --accent-contrast: #06251a;
   --danger: #fb923c;
+  --warn: #fbbf24;
 }
 
 @theme inline {
@@ -35,6 +37,7 @@
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-contrast);
   --color-danger: var(--danger);
+  --color-warn: var(--warn);
 }
 
 html, body, #root { height: 100%; }

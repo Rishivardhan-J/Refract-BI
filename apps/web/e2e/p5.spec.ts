@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 test("why did revenue drop → drivers → feedback → triage → eval export", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Sample: retail" }).click();
+  await page.getByRole("button", { name: "Use this sample: Retail orders" }).click();
   await expect(page.getByRole("textbox", { name: "Question" })).toBeVisible();
 
   // suggestions come from the data, and include a "why" because revenue really moved
@@ -72,7 +72,7 @@ test("why did revenue drop → drivers → feedback → triage → eval export",
 
 test("Why? on a dashboard tile explains it with the dashboard's filters", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Sample: retail" }).click();
+  await page.getByRole("button", { name: "Use this sample: Retail orders" }).click();
   await page.getByRole("textbox", { name: "Question" }).fill("total amount by month");
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(page.getByRole("heading", { level: 4 }).first()).toBeVisible();

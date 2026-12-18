@@ -3,10 +3,8 @@ import type { WhyEvent, WhyResult } from "../lib/api";
 import { contributionRows, headline, num, pct, signed } from "../lib/why";
 import { ChartBody } from "./ChartBody";
 import { FeedbackBar } from "./FeedbackBar";
-
-const BADGE = {
-  verified: ["Verified", "text-accent"], caveat: ["Caveat", "text-danger"], unverified: ["Unverified", "text-muted"],
-} as const;
+import { StatusIcon } from "./Icons";
+import { VerificationBadge } from "./VerificationBadge";
 
 /** The answer to "why did X change?": the claim, who drove it, and the query behind every sentence. */
 export function WhyView({ e, runId, showFeedback = true }: { e: WhyEvent; runId?: string; showFeedback?: boolean }) {
@@ -15,7 +13,6 @@ export function WhyView({ e, runId, showFeedback = true }: { e: WhyEvent; runId?
   const [asTable, setAsTable] = useState(false);
   const claims = new Map(r.claims.map((c) => [c.id, c]));
   const chart = contributionRows(r);
-  const v = BADGE[r.verdict.status];
   const tone = r.direction === "down" ? "text-danger" : r.direction === "up" ? "text-accent" : "text-muted";
   const cites = [...new Set(r.narration.flatMap((n) => n.claims))];
   return (
@@ -27,7 +24,7 @@ export function WhyView({ e, runId, showFeedback = true }: { e: WhyEvent; runId?
             {signed(r.delta)} <span className="text-base font-normal text-muted">{r.pct != null ? `(${pct(r.pct, true)})` : ""}</span></p>
           <p className="text-xs text-muted">{num(r.before)} in {r.previous.label} → {num(r.after)} in {r.current.label}</p>
         </div>
-        <span className={`shrink-0 text-xs ${v[1]}`} title={r.verdict.reason}>{v[0]}</span>
+        <span className="shrink-0"><VerificationBadge status={r.verdict.status} reason={r.verdict.reason} /></span>
       </div>
 
       <ol className="space-y-1.5 text-sm" aria-label="What happened">
@@ -68,7 +65,7 @@ export function WhyView({ e, runId, showFeedback = true }: { e: WhyEvent; runId?
         </details>)}
 
       <ul className="space-y-0.5 text-xs text-muted" aria-label="Checks and notes">
-        {r.verdict.checks?.map((c) => <li key={c.name} className={c.status === "fail" ? "text-danger" : ""}>{{ pass: "✓", warn: "!", fail: "✗", skip: "–" }[c.status]} {c.detail}</li>)}
+        {r.verdict.checks?.map((c) => <li key={c.name} className={`flex items-start gap-1.5 ${c.status === "fail" ? "text-danger" : c.status === "warn" ? "text-warn" : ""}`}><span className="mt-0.5"><StatusIcon status={c.status} /></span><span>{c.detail}</span></li>)}
         {r.notes.map((n) => <li key={n}>Note: {n}</li>)}
         {r.assumptions.map((n) => <li key={n}>Assumption: {n}</li>)}
         {r.filters_note && <li>{r.filters_note}</li>}

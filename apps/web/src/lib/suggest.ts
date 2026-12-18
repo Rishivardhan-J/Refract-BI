@@ -37,3 +37,15 @@ export function followUps(a: Pick<Answer, "ir" | "custom_sql">, ds: Dataset, max
   if (other && ir.dimensions.length > 0 && !hasTime) out.push(`${cap(other.label)} by ${sem.dimensions.find((d) => d.name === ir.dimensions[0])?.label ?? ir.dimensions[0]}`);
   return [...new Set(out)].filter(Boolean).slice(0, max);
 }
+
+/** Things to try in a dashboard's edit box, phrased from this dataset's own columns (so they work on every sample). */
+export function editIdeas(ds: Dataset): { ideas: string[]; add: string } {
+  const sem = ds.semantic;
+  const m = sem.metrics.find((x) => x.agg === "sum") ?? sem.metrics.find((x) => x.name !== "row_count") ?? sem.metrics[0];
+  const cat = sem.dimensions.find((d) => d.kind === "categorical" && !d.private);
+  const time = ds.profile.columns.find((c) => c.name === sem.time_column);
+  const year = /^(\d{4})/.exec(String(time?.max ?? ""))?.[1];
+  const add = m && cat ? `${m.label.toLowerCase()} by ${cat.label.toLowerCase()}` : m ? m.label.toLowerCase() : "number of rows";
+  const ideas = ["make chart 1 a line", ...(year ? [`only ${year}`] : []), `add ${add}`, "rename the dashboard to Weekly review"];
+  return { ideas, add };
+}

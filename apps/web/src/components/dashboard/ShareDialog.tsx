@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { createShare, listShares, revokeShare } from "../../lib/api";
+import { friendly } from "../../lib/errors";
 
 const fmtDate = (s: string) => new Date(s).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
@@ -34,7 +35,7 @@ export function ShareDialog({ dashboardId, onClose }: { dashboardId: string; onC
         <button onClick={() => create.mutate()} disabled={create.isPending}
           className="rounded-md bg-accent px-3 py-1.5 font-medium text-accent-fg disabled:opacity-50">{create.isPending ? "Creating…" : "Create link"}</button>
       </div>
-      {create.isError && <p role="alert" className="text-danger">{(create.error as Error).message}</p>}
+      {create.isError && <p role="alert" className="text-danger">{friendly(create.error)}</p>}
       {fresh && (
         <div className="rounded-lg border border-accent/50 p-2">
           <div className="flex gap-2">

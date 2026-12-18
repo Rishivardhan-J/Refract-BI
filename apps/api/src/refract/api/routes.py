@@ -20,7 +20,7 @@ from ..data import lifecycle, store
 from ..data.clean.ops import OpError
 from ..data.ingest import IngestError
 from ..llm import budget
-from ..samples import SAMPLES
+from ..samples import SAMPLE_INFO, SAMPLES
 from ..sandbox.executor import sandbox_ready
 from ..spec import DashboardSpec, QueryIR
 from . import limits
@@ -100,6 +100,12 @@ async def set_privacy(ds_id: str, body: PrivacyBody, p: Principal = limits.DEFAU
 async def delete_dataset(ds_id: str, p: Principal = limits.DEFAULT) -> dict[str, int]:
     """Delete the dataset and everything derived from it: versions, dashboards, share links, runs, feedback, files."""
     return await asyncio.to_thread(_guard, lifecycle.delete_dataset, p.workspace_id, ds_id)
+
+
+@router.get("/samples")
+def list_samples() -> list[dict[str, object]]:
+    """The sample datasets for the first screen (static, so cheap and unauthenticated-safe, but it follows the same auth)."""
+    return [{"name": n, **SAMPLE_INFO[n]} for n in SAMPLE_INFO if n in SAMPLES]
 
 
 @router.post("/datasets/sample/{name}", status_code=201)

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { exportFeedback, listFeedback, triageFeedback, type Dataset, type Expected, type Feedback } from "../lib/api";
 import { ThumbIcon } from "./ThumbIcon";
 import { REASONS } from "./FeedbackBar";
+import { friendly } from "../lib/errors";
 
 const LABEL = Object.fromEntries(REASONS);
 type Filter = "all" | Feedback["triage"];
@@ -28,7 +29,7 @@ export function FeedbackPanel({ ds }: { ds: Dataset }) {
       const items = await exportFeedback(ds.id);
       if (!items.length) { setErr("Nothing to export yet: accept at least one answer with the right behaviour."); return; }
       save(`eval_candidates_${ds.name}.json`, items);
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) { setErr(friendly(e)); }
   }
 
   return (
@@ -63,7 +64,7 @@ function Item({ f, onError }: { f: Feedback; onError: (m: string | null) => void
   async function run(body: Parameters<typeof triageFeedback>[1]) {
     setBusy(true); onError(null);
     try { await triageFeedback(f.id, body); await qc.invalidateQueries({ queryKey: ["feedback-list"] }); }
-    catch (e) { onError((e as Error).message); }
+    catch (e) { onError(friendly(e)); }
     finally { setBusy(false); }
   }
   const expected = (): Expected => kind === "sql" ? { kind, sql }

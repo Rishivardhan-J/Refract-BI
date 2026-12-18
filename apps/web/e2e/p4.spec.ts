@@ -11,7 +11,7 @@ async function ask(page: Page, q: string, title: string) {
 test("ask → pin → filter → chat edit → share", async ({ page, browser }) => {
   await page.goto("/");
   await expect(page.getByRole("status").filter({ hasText: "keyword mode" })).toBeVisible();
-  await page.getByRole("button", { name: "Sample: sales" }).click();
+  await page.getByRole("button", { name: "Use this sample: Sales" }).click();
   await expect(page.getByRole("textbox", { name: "Question" })).toBeVisible();
 
   // ask and pin to a new dashboard

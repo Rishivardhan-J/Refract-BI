@@ -127,7 +127,7 @@ describe("FeedbackBar", () => {
     vi.mocked(api.putFeedback).mockRejectedValue(new Error("run not found"));
     render(wrap(<FeedbackBar runId="r1" />));
     await userEvent.click(screen.getByRole("button", { name: "Good answer" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("run not found");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Run not found.");
   });
 });
 

@@ -18,7 +18,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.evaluate((t) => document.documentElement.classList.toggle("dark", t === "dark"), theme);
     await scan(page, "empty state");
 
-    await page.getByRole("button", { name: "Sample: retail" }).click();
+    await page.getByRole("button", { name: "Use this sample: Retail orders" }).click();
     await expect(page.getByRole("textbox", { name: "Question" })).toBeVisible();
     await scan(page, "profile + ask");
 
@@ -50,7 +50,7 @@ test("tabs are keyboard operable and the skip link works", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.locator("#main")).toBeFocused();
 
-  await page.getByRole("button", { name: "Sample: sales" }).click();
+  await page.getByRole("button", { name: "Use this sample: Sales" }).click();
   const ask = page.getByRole("tab", { name: "Ask" });
   await ask.focus();
   await page.keyboard.press("ArrowRight");
@@ -65,7 +65,7 @@ test("tabs are keyboard operable and the skip link works", async ({ page }) => {
 
 test("closing a popover with Escape returns focus to its trigger", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Sample: retail" }).click();
+  await page.getByRole("button", { name: "Use this sample: Retail orders" }).click();
   await page.getByRole("textbox", { name: "Question" }).fill("total amount by month");
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   const card = page.locator("article").filter({ hasText: "total amount by month" }).first();

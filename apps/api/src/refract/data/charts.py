@@ -47,4 +47,13 @@ def _title(ir: QueryIR, layer: SemanticLayer) -> str:
     t = " and ".join(ms)
     if ds:
         t += " by " + ", ".join(ds)
+    # a filtered answer must not read like the grand total: name the values it is limited to
+    where = []
+    for f in ir.filters:
+        if f.op == "eq" and f.value is not None:
+            where.append(str(f.value))
+        elif f.op == "in" and isinstance(f.value, list) and f.value:
+            where.append("/".join(str(v) for v in f.value[:3]))
+    if where:
+        t += f" ({', '.join(where[:3])})"
     return t[:120]

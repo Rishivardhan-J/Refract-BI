@@ -16,7 +16,7 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
     {
-      command: `bash -c 'D=$(mktemp -d) && REFRACT_DATA_DIR=$D REFRACT_DATABASE_URL=sqlite:///$D/e2e.db REFRACT_LLM_ENABLED=false ` +
+      command: `bash -c 'D=$(mktemp -d) && REFRACT_DATA_DIR=$D REFRACT_DATABASE_URL=sqlite:///$D/e2e.db REFRACT_LLM_ENABLED=false REFRACT_RATE_LIMIT_ENABLED=false ` +
         `GEMINI_API_KEY= GOOGLE_API_KEY= exec uv run --project ../api uvicorn refract.api.app:app --port ${API}'`,
       url: `http://localhost:${API}/api/health`, reuseExistingServer: false, timeout: 60_000,
     },

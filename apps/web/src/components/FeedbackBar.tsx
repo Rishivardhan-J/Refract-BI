@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ThumbIcon } from "./ThumbIcon";
 import { getFeedback, putFeedback, type Feedback, type FeedbackReason } from "../lib/api";
+import { friendly } from "../lib/errors";
 
 export const REASONS: [FeedbackReason, string][] = [
   ["wrong_number", "The number is wrong"], ["misunderstood", "Misunderstood my question"], ["wrong_chart", "Wrong kind of chart"],
@@ -27,7 +28,7 @@ export function FeedbackBar({ runId }: { runId: string }) {
       qc.setQueryData(key, out);
       void qc.invalidateQueries({ queryKey: ["feedback-list"] });
       setOpen(verdict === "down" && !withDetails);
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { setErr(friendly(e)); } finally { setBusy(false); }
   }
   const btn = (on: boolean, bad = false) => `inline-flex items-center rounded-md border px-2 py-1 text-sm transition-colors ${on ? `bg-surface-2 ${bad ? "border-danger text-danger" : "border-accent text-accent"}` : "border-border text-muted hover:bg-surface-2"}`;
   return (

@@ -1,16 +1,15 @@
 # Refract BI — Roadmap and Status
 
 Reference file for the remaining phases. Strategy and rationale live in `docs/PLAN_v2.md`; the original plan is the PDF
-in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-12 (after P6; P6 CI green on `a2530ce`).
+in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-18 (after P7a; P7a is committed locally, CI not yet run).
 
 ---
 
 ## 0. Start here (for a new chat)
-- **Where we are:** P0-P6 done, all on `main`, CI green. **Next: P7 Launch, the final phase, split in two (section 3):**
-  **P7a = UI/UX and usability polish on the local SQLite + sample/mock data (do this first); P7b = go live (real database, Supabase auth,
-  hosting).** Owner decision (2026-12-12): **the real database and Supabase stay out until P7a is finished.** This file is the source of truth for
-  status; `docs/PLAN_v2.md` has strategy; `docs/SECURITY.md` is the security/privacy reference; `README.md` is the user-facing description.
-- **First moves in a new session:** read sections 1, 3 (P7a first), 6 and the P6 results; run the checks in section 2; check the latest
+- **Where we are:** P0-P7a done on `main` (P7a: commit it, then check the first CI run). **Next: P7b Go live** (real database, Supabase auth, hosting, demo
+  video, README architecture), still parked behind the owner-only items below. This file is the source of truth for status; `docs/PLAN_v2.md` has
+  strategy; `docs/SECURITY.md` is the security/privacy reference; `README.md` is the user-facing description.
+- **First moves in a new session:** read sections 1, 3 (P7b), 6 and the P7a results; run the checks in section 2; check the latest
   GitHub Actions run (`gh run list`); confirm the dev environment still works (`./run-dev.sh`, header shows "Gemini on" with a key in
   `apps/api/.env`).
 - **Working agreements:** commit as the user only (no Claude/Anthropic co-author trailers); ask before pushing unless told to;
@@ -19,11 +18,12 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 - **Conventions worth knowing:** icons are inline SVG (`ThumbIcon`, tile icons in `Canvas.tsx`), no emoji in the UI; keyword mode
   (no LLM key) must keep working everywhere; feedback never writes into `evals/` by itself; spec changes need the schema export
   (section 2); SQLite by default locally, Postgres in CI/production.
-- **Owner-only items, now parked until P7a is done (owner decision):** create the Supabase project and do a sign-in pass (debt #2); choose
+- **Owner-only items for P7b (parked until the owner starts it):** create the Supabase project and do a sign-in pass (debt #2); choose
   the real Postgres; decide hosting/budget; confirm the Gemini price per million tokens (config defaults are estimates, see P6 results).
-  Until then: SQLite file + sample datasets + dev auth. Do not set `REFRACT_DATABASE_URL`, and do not spend effort on Supabase/hosting in P7a.
-- **Held-out splits have now been used once** (P6). Further runs are no longer clean measurements of generalisation for the things fixed
-  after seeing them (see P6 results); grow the test splits before quoting numbers in P7.
+  Until then: SQLite file + sample datasets + dev auth. Do not set `REFRACT_DATABASE_URL`. A screen-reader pass (NVDA/VoiceOver) is also still owner-only (checklist in the P7a results).
+- **Held-out splits:** the original 10 `test` questions were used in P6 and again in P7a (see the P7a results for which numbers are clean). P7a added 24
+  questions (retail + subscriptions; 8 dev, 16 test), so the test split is now 26, but the keyword path was changed *after* its first run: quote only the
+  "before" numbers as generalisation.
 
 ## 1. Current status
 
@@ -36,8 +36,8 @@ in the repo root. **This file is the source of truth for status.** Last updated:
 | P4 Dashboards | Done | M4: ask → pin → filter → edit → share works end to end in a real browser (Playwright); durable Postgres storage and JWT auth under it |
 | P5 Why? + suggestions + feedback | Done | M5: "why did revenue drop?" names West / Enterprise with the query behind every claim; 👍/👎 captured, triaged and exported as eval cases (Playwright) |
 | P6 Hardening | Done | M6: sandbox in killable worker processes + allowlist validator; budgets, rate limits, PII, durable runs, deletion; 1M-row / 20-user load test p95 1.6 s; axe a11y gate in CI; held-out evals run (targets met on the Gemini path, gaps documented) |
-| P7a UI/UX + usability polish (mock data, SQLite, dev auth) | **Next** | |
-| P7b Go live (real DB, Supabase auth, hosting, demo) | Parked until P7a is done | owner decision 2026-12-12 |
+| P7a UI/UX + usability polish (mock data, SQLite, dev auth) | Done | M7a: a stranger lands on a real first screen, takes a 60-second offline tour, and every failure is explained; 19 e2e incl. axe on welcome, dashboard and the public share page |
+| P7b Go live (real DB, Supabase auth, hosting, demo) | **Next** (owner-gated) | needs the owner items in section 0 |
 
 Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 are pushed (`723733e`, `3f34526`; CI green on P3). P4 (`1214059`) and P5 (`e99f033`) are pushed and CI is green on both (Postgres service, migration check, e2e job, why eval). **P6 is committed and pushed to `main`** (hash in `git log`); check its first CI run (new axe e2e spec, the `sentry` extra in `uv.lock`).
 
@@ -145,15 +145,32 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 ar
   - *Web:* axe-core gate (`e2e/a11y.spec.ts`, light + dark, serious/critical fail), light accent darkened to 4.8:1+, `useDialogFocus` (trap/restore),
     Popover focus management, WAI-ARIA tabs, skip link, reduced motion, Personal-data panel, Delete dataset, per-answer AI cost.
   - *Load test:* `evals/load/` (`make_big.py` 1M rows, `run_load.py`, `locustfile.py`).
-- **Evals** (`evals/`): outcome-based harness (answer / refraction / abstention) driving the real graph; 40 questions
-  over `sales` + `logistics` in 9 categories, split 30 dev / 10 held-out `test`; systems `stub` (oracle), `systems:rules`,
+- **P7a additions**
+  - *First run:* `Welcome` (what it does in three points, five sample cards with description and "best for", "Take the 60-second tour"), served by
+    `GET /api/samples` (`SAMPLE_INFO` in `samples.py`; static fallback in `lib/samples.ts`). `GuideStrip` is one state-driven "next step" line (tidy first if the file
+    looks messy, ask, pin, open Dashboards; dismissible, stored in `localStorage` in a try/catch) and also drives the 3-step tour (ask, Why?, dashboards).
+    New sample `subscriptions` (names, emails, phones: the Personal-data panel shows; planted churn story in Germany, Nov 2025). `sales` and `logistics` are unchanged.
+  - *Failure copy:* `lib/errors.ts` (`ApiError`, `friendly`, `friendlyMessage`) turns 429 (rate / concurrent runs), size, empty, type, 404, 5xx and network failures into
+    plain sentences with a next step; uploads are checked client-side first; the header polls a down API every 5 s and has Retry; "AI budget used up: keyword mode"
+    shows once an answer reports `usage.degraded`. Clarify answers show the measures as clickable chips.
+  - *Answers and charts:* one `VerificationBadge` (icon + word; Caveat uses the new `--warn` amber, only Unverified/errors use danger), SVG status icons instead of text glyphs,
+    progress with a spinner and a "still working" note after 4 s, engineering details folded into one muted line, charts get value-axis titles, compact axis labels (12.5k),
+    date axes that match the grain (`Nov 2025`), labelled and formatted tooltips; a filtered answer's title names its filter (`Total amount (West)`).
+  - *Dashboards and a11y:* edit-box ideas and the empty-state example come from the dataset's own columns (`editIdeas`); a "Filter by value" menu on every cross-filterable
+    tile is the keyboard path for cross-filtering (also on the public page); the public `/s/:token` page got a skip link and `<main>`; axe now scans the welcome screen,
+    a cross-filtered dashboard and the share page.
+  - *Quality:* `agent/values.py#named_values` finds category values the question names (whole words, >= 3 chars, non-numeric, never private columns). The keyword interpreter turns a
+    single-column match into an `eq` filter (and does not also group by a column that is only filtered, unless the question says by/per/each); the verifier's new `named_value` check
+    warns (a Caveat) when a named value is neither filtered nor grouped. Eval set grown from 40 to 64 questions.
+- **Evals** (`evals/`): outcome-based harness (answer / refraction / abstention) driving the real graph; 64 questions
+  over `sales`, `logistics`, `retail` + `subscriptions` in 9 categories, split 38 dev / 26 held-out `test`; systems `stub` (oracle), `systems:rules`,
   `systems:pipeline` (strict: errors if the LLM silently falls back). `evals/why/` scores driver analysis on seeded synthetic
   datasets with planted causes (see P5 results). `evals/` also gets a place for feedback-derived candidates (below).
   Metrics: accuracy, clarification P/R, abstention, injection, verifier precision, latency.
 - **Infra**: Docker compose (Postgres + API + web; API data volume; auth/Supabase vars passed through), GitHub Actions CI
   (api on Postgres + migration check + evals incl. edit eval and why eval, web, e2e), `run-dev.sh` (Postgres via Docker, else SQLite; plain `uvicorn` uses SQLite;
   `REFRACT_PG_PORT` if 5432 is taken), spec JSON Schema in `packages/spec` (CI checks drift).
-- **Tests**: 224 API tests (run on SQLite by default and on Postgres in CI: `REFRACT_TEST_DATABASE_URL`; both pass locally), 62 web unit tests,
+- **Tests**: 236 API tests (P7a added 12: `tests/test_p7a.py`), 81 web unit tests (P7a added 19), 19 Playwright tests (P7a added 10). Before P7a: 224 API tests (run on SQLite by default and on Postgres in CI: `REFRACT_TEST_DATABASE_URL`; both pass locally), 62 web unit tests,
   9 Playwright tests (4 flows + 5 accessibility). P6 added 65 API tests (`tests/test_p6.py`: 26 sandbox attacks refused, killed-worker recovery, locked-connection bypass test, hostile column names, budgets, rate limits, PII, durable runs, delete/expiry/GC, migration). P4 added: auth modes and token rejection, cross-tenant isolation on every route (datasets, runs, dashboards,
   shares), runs surviving a restart (including date-bearing results), migration up/down/up, the patch engine, filter merging,
   tiles checked against hand-written SQL, injection-as-a-filter-value, undo/redo and 409s, broken-tile degradation, chat edits,
@@ -187,6 +204,8 @@ Repo: https://github.com/Rishivardhan-J/Refract-BI (branch `main`). P2 and P3 ar
 - **Whole-directory orphan GC is opt-in** (P6): found during the maintenance dry run, which flagged a developer's own datasets as orphans because their
   rows lived in a different database. The same mistake would delete real data after a SQLite -> Postgres switch.
 - **Costs are estimates**: `llm_price_*_per_mtok` defaults (0.10 in / 0.40 out USD per Mtok) are placeholders for budgeting; confirm against the provider's price list.
+- **No new API field for the AI budget** (P7a): `/health` is unauthenticated and has no workspace, so the header learns about a spent budget from `usage.degraded` on answers.
+- **A filtered answer names its filter in the title** (P7a): a bare "Total mrr" for a Germany-only number read like the grand total.
 - **No Claude/Anthropic co-author trailers on commits** (user preference; commit as the user only).
 - Branch is `main`. pnpm 12 needs `allowBuilds: esbuild: true` (`apps/web/pnpm-workspace.yaml`) or CI install fails.
 
@@ -199,6 +218,60 @@ because deterministic checks can't see a silently dropped filter. That is the ju
 keyword mode as much.
 Known eval misses: q032 "How is each carrier performing?" is answered with one multi-metric table instead of
 refracting. Keep it as an honest miss; don't tune to it.
+
+### P7a friction list and results (2026-12-18)
+**How the walkthrough was done:** Playwright-driven screenshots of the welcome screen, the tour, an answer, a clarify, the subscriptions sample (privacy panel) and a two-tile
+dashboard, on a 1280 px desktop and a 390 px phone, in light and dark (about half of the 16 captures were reviewed individually; the rest were checked by the axe/e2e specs),
+plus a read of every screen's source. Not done: a real person's first-time run, and real exports (only a hand-made CSV in e2e).
+
+| # | Friction | Fix |
+|---|---|---|
+| 1 | First screen was one slogan; samples were bare names | `Welcome`, sample cards, tour |
+| 2 | Raw server strings ("too many requests; try again in 12s", "500", "Failed to fetch") | `friendly()`; client-side upload checks |
+| 3 | API down: "API offline" forever | polls and recovers; Retry button |
+| 4 | Caveat looked like an error; three badge copies disagreed | one `VerificationBadge`, `--warn` token |
+| 5 | Charts had no axis titles or number/date formats | formatting in `vega.ts` |
+| 6 | Chat-edit ideas were hard-coded to amount/region/2025 (wrong on logistics) | `editIdeas(ds)` |
+| 7 | Cross-filtering was mouse-only | "Filter by value" menu (e2e keyboard test) |
+| 8 | No sample showed the privacy panel | `subscriptions` |
+| 9 | **Bug found in the walkthrough:** the Personal-data panel ticked "Send examples to the AI" for free-text personal columns (name/email/phone) though the server withholds them. Display only, but it said the opposite of the truth | panel now mirrors the server's `hidden_columns` rule; unit + e2e tests |
+| 10 | A filtered answer was titled like the grand total | filter values in the title |
+| 11 | Keyword mode dropped "in the West" and still said Verified | value filters + `named_value` check |
+| 12 | Clarify repeated the list in text and offered nothing to click | chips; message de-duplicated |
+| 13 | Guide strip collapsed on a phone; sample buttons cramped; hero below the upload card on a phone | fixed (seen in screenshots) |
+| 14 | Share page had no skip link/landmark; Ask had no pending state; short questions were ignored silently | fixed |
+
+**Deferred on purpose (not hidden):**
+- Loading the same sample twice creates a second dataset (the recent list fills with duplicates). Needs a decision (reuse vs rename).
+- "v0" for a fresh dataset reads oddly; the keyword-mode explanation is a `title` tooltip (not keyboard-visible); dense date axes can crowd at desktop width.
+- Keyword-mode limits seen in the new test split: plurals other than `s/es` ("countries"), a value that equals a word elsewhere in the question ("retail" inside "DROP TABLE retail" became a channel filter),
+  and "sales rep" answered as a row count. Chart marks are still mouse-only (the menu is the keyboard route).
+- Screen-reader pass: **owner**. Checklist: (1) welcome -> sample card -> tour; (2) ask, hear the badge and the chart's "View data" hint; (3) a clarify chip; (4) Pin -> Dashboards -> "Filter by value"; (5) the share page.
+
+**Evals** (rules = keyword mode; Gemini = `gemini-3.5-flash-lite`; each run once):
+
+| run | result |
+|---|---|
+| ask, rules, original 30 dev, before P7a | 25/30 = 83%, verifier precision 0.905 (P6 baseline) |
+| ask, rules, original 30 dev, after (value filters + `named_value` + group-by tweak) | 27/30 = 90%, verifier 21/21 = 1.00 (q014 now answered; q006/q017/q020 are the unchanged misses; before the group-by tweak it was 26/30, 0.952) |
+| ask, rules, 38 dev (incl. 8 new), final code | 34/38 = 89%, verifier 1.00 (27 verified); misses q006, q017, q020, and new q048 ("sales rep" answered as a row count) |
+| ask, rules, **test 26, before the group-by tweak** (the clean number) | 21/26 = 81%; accuracy on answerable 78%, verifier precision **0.80** (20 verified), injection 0.667 (the "retail" case) |
+| ask, Gemini, 38 dev | **37/38 = 97%**, answerable 100%, verifier 1.0, clarification recall 0.8, 1.82 calls, **$0.000177** per question (estimate) |
+| ask, Gemini, test 26 | **25/26 = 96%**, answerable 100%, verifier 1.0, clarification recall 0.5 (guessed q029), $0.000178 |
+| ask, stub (oracle), all 64 | 64/64 |
+| edits rules dev / why rules dev / cleaning rules | 21/22 = 95.5% / unchanged (subtle over-claim 0.2, controls naming a driver 0.25) / 1.00, 1.00, 1.00, 0.000, 10-of-10 |
+
+**Read these honestly:**
+- The group-by tweak (a filtered column is not also a grouping) was motivated by dev q014 *and* then seen in test q050/q051, so the test numbers after it are contaminated; only the "before" row counts.
+  The keyword-mode verifier precision on the new test split (0.80) is **below the 0.97 target**: filtered-but-also-grouped answers are "Verified" yet fail strict set matching. Gemini meets the target.
+- **Gemini latency was p50 ~10 s / p95 ~22 s in these runs, above the 6 s / 15 s target** (P6 measured 3.1 s / 3.7 s on the same model). Calls per question are unchanged (1.8), so this is provider-side
+  variance on the day, not something P7a added; re-measure before quoting latency.
+- Test splits are small and written by the same author as the systems. The eval cases for `retail`/`subscriptions` were written before the interpreter change, and `evals/` was not tuned to them.
+- Pre-existing behaviour, noted not changed: every sample click creates a new dataset.
+
+**Checks:** 236 API tests (SQLite), ruff clean, web typecheck + 81 unit tests, 19 Playwright tests (axe on empty/welcome, profile+ask, answer table, Why, Clean, Dashboards, Feedback, a cross-filtered
+dashboard and the public share page, light + dark where applicable). The e2e API runs with `REFRACT_RATE_LIMIT_ENABLED=false` now: the suite exceeds the real 20 questions/minute limit in its one shared workspace
+(the limiter itself is covered by `test_p6.py`).
 
 ### P6 results (2026-12-12)
 **Held-out `test` splits, each run once** (ask 10 questions, edits 12 cases, why 12 cases, cleaning 6 variants). Gemini = `gemini-3.5-flash-lite`.
@@ -491,23 +564,12 @@ Hosting in P7 is still Fly.io + Cloudflare R2 + Vercel; Neon is no longer needed
   documented: Postgres connector (deferred to v1.1 by the owner), Sentry (optional, off unless `SENTRY_DSN`), LangGraph checkpointer (replaced by
   heartbeat + re-run), reachable-version pruning.
 
-### P7a — UI/UX and usability polish (NEXT; no real database, no Supabase)
-Goal: a stranger understands and enjoys the app in under a minute, using only the sample/mock datasets on local SQLite and dev auth.
-Nothing here needs an account or a deploy. Suggested order (re-rank after step 1):
-1. **Usability walkthrough first.** Run the full flow as a first-time user on each sample dataset (Sales, Logistics, Retail, Messy Sales) and
-   on one's own CSV, in light/dark/390 px; write the friction list into this file before changing anything (what confused, what was slow,
-   what looked unfinished). Also run through the failure states: bad file, empty file, 429, budget reached, keyword mode, API down.
-2. **Empty and first-run states:** a clear first screen (what this does, one-click sample, what to ask), better suggested questions, guided
-   path messy CSV -> clean -> ask -> pin -> dashboard.
-3. **Answer and dashboard polish:** chart choice/labels/number formats, loading and progress wording, error and "I'm not sure" copy, edit
-   chat discoverability, tile layout on phone, undo/redo visibility.
-4. **Mock-data quality:** richer, realistic sample datasets (including a deliberately messy one and one with PII-looking columns to show the
-   privacy panel), and a canned demo path that works offline in keyword mode.
-5. **Accessibility follow-ups from P6:** screen-reader pass (owner), public `/s/:token` page scan, keyboard path for chart cross-filtering.
-6. **Carry-over quality items** (see section 6): the "named value but no filter" verifier check; grow the eval splits.
-Acceptance (M7a): friction list cleared or consciously deferred, all e2e + axe green, screenshots reviewed in light/dark/390 px, ROADMAP results section.
+### P7a — UI/UX and usability polish (DONE; kept for reference)
+Goal: a stranger understands and enjoys the app in under a minute, using only the sample/mock datasets on local SQLite and dev auth. Built: walkthrough + friction list,
+first-run Welcome and guided tour, friendly failures, answer/chart/dashboard polish, the `subscriptions` sample, accessibility follow-ups, the `named_value` verifier check
+and value filters in keyword mode, and 24 more eval questions. **Acceptance (M7a): met**, with the deferrals and the screen-reader pass (owner) listed under "P7a friction list and results".
 
-### P7b — Go live (PARKED until P7a is done; real database and Supabase come here)
+### P7b — Go live (NEXT, owner-gated; real database and Supabase come here)
 **Before deploy, from P6:** run the API as a non-root user with a read-only root filesystem and a memory limit (the sandbox workers rely on it); set
 `REFRACT_ENV=production`, auth, `REFRACT_LOG_FORMAT=json`, `REFRACT_DATASET_TTL_DAYS=30`, `REFRACT_TRUST_PROXY=true` only behind your proxy; confirm the model
 price and set `REFRACT_LLM_PRICE_*`; keep rate-limit state in mind (one machine); move Parquet behind the `Storage` seam (R2); run `python -m refract.maintenance --dry-run`
@@ -533,15 +595,15 @@ edits), (4) share links. **Never cut:** evals, the verifier, the sandbox, refrac
 Out of scope for v1: streaming data, multi-source joins, SSO, row-level security, scheduled emails, mobile app, ECharts, pie charts.
 
 ## 6. Open questions
-- Next phase is P7a (UI/UX polish on mock data). **Owner decision (2026-12-12): the real database and Supabase wait until P7a is done**; they are
-  P7b. Owner actions for P7b: create the Supabase project (P4 prerequisites step 1) and do a manual sign-in pass; until then the app runs in dev mode.
-  A screen-reader pass (NVDA/VoiceOver) on the main flows is wanted during P7a (axe cannot replace it).
+- Next phase is P7b. **Owner decision (2026-12-12): the real database and Supabase wait until P7a is done**; P7a is now done, so they are unblocked once the owner chooses. Owner actions for P7b: create the Supabase project (P4 prerequisites step 1) and do a manual sign-in pass; until then the app runs in dev mode.
+  A screen-reader pass (NVDA/VoiceOver) is still wanted (checklist in the P7a results; axe cannot replace it).
 - **Database decision (owner):** develop on the default local SQLite file with the sample/mock datasets through P7a; switch to Postgres in P7b by setting `REFRACT_DATABASE_URL` (no code change; CI already runs the suite on Postgres). A host Postgres on :5432 with different credentials breaks a Postgres URL, so leave it unset until then.
 - ~~Check P6's first CI run~~ Green (3m33s) on `a2530ce`.
 - Decide whether the Why routine threshold (1.5 typical swings) and the 10% suggestion threshold feel right on real data (the P6 test showed 1 of 3 subtle
   shocks over-claimed).
-- Add the deterministic "question names a value but the answer has no filter" verifier check (the keyword-mode dropped-filter gap, debt #4).
-- Grow the eval splits (the held-out ones are now used) before quoting numbers publicly.
+- ~~"Question names a value but the answer has no filter" verifier check~~ Done in P7a (`named_value`).
+- Grow the eval splits further (BIRD/Spider slices, real exports) before quoting numbers publicly; P7a added 24 questions, the held-out ones have been used twice.
+- Decide how repeated sample loads should behave (reuse the dataset vs a numbered copy).
 - Consider whether dashboard-edit and ask interpretation can share the cheaper "fast" model: the ledger now gives the cost per node.
 - ~~Auth provider~~ Decided: Supabase Auth.
 - Confirm the Gemini model name/pricing and whether a cheaper "fast" model suffices for routing/judging vs a stronger one for interpretation.

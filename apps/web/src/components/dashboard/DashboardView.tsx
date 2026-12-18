@@ -17,6 +17,8 @@ import { FilterBar } from "./FilterBar";
 import { Inspector } from "./Inspector";
 import { ShareDialog } from "./ShareDialog";
 import { WhyDialog } from "./WhyDialog";
+import { editIdeas } from "../../lib/suggest";
+import { friendly } from "../../lib/errors";
 
 export function DashboardView({ ds }: { ds: Dataset }) {
   const qc = useQueryClient();
@@ -104,8 +106,8 @@ export function DashboardView({ ds }: { ds: Dataset }) {
               className="text-xs text-danger underline">Delete</button>
           </div>)}
       </div>
-      {create.isError && <p role="alert" className="text-sm text-danger">{(create.error as Error).message}</p>}
-      {patch.isError && <p role="alert" className="text-sm text-danger">{(patch.error as Error).message}</p>}
+      {create.isError && <p role="alert" className="text-sm text-danger">{friendly(create.error)}</p>}
+      {patch.isError && <p role="alert" className="text-sm text-danger">{friendly(patch.error)}</p>}
 
       {!dash && !dq.isPending && !list.isPending && (
         <div className="rounded-xl border border-dashed border-border p-8 text-center">
@@ -130,7 +132,7 @@ export function DashboardView({ ds }: { ds: Dataset }) {
           {dash.spec.tiles.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted">
               This dashboard is empty. Pin an answer from the <button className="underline" onClick={() => setTab("ask")}>Ask tab</button>, or type
-              “add total amount by region” above.</div>
+              “add {editIdeas(ds).add}” above.</div>
           ) : (
             <div className={`grid items-start gap-3 ${tile || panel ? "lg:grid-cols-[1fr_300px]" : ""}`}>
               <Canvas spec={dash.spec} results={results} loading={res.isPending} kinds={kinds} editable cross={cross} onCross={onCross}
@@ -138,7 +140,7 @@ export function DashboardView({ ds }: { ds: Dataset }) {
                 onRemove={(id) => { setSelected(null); void apply([{ op: "remove_tile", id }], "Removed a chart").catch(() => undefined); }} />
               {panel === "share" ? <ShareDialog dashboardId={dash.id} onClose={() => setPanel(null)} />
                 : tile && <Inspector key={`${tile.id}-${dash.version}`} tile={tile} semantic={ds.semantic} kinds={kinds} busy={patch.isPending}
-                    error={patch.isError ? (patch.error as Error).message : null} onClose={() => setSelected(null)}
+                    error={patch.isError ? friendly(patch.error) : null} onClose={() => setSelected(null)}
                     onApply={(ops) => void apply(ops).catch(() => undefined)}
                     onRemove={() => { setSelected(null); void apply([{ op: "remove_tile", id: tile.id }], "Removed a chart").catch(() => undefined); }} />}
             </div>)}
@@ -147,7 +149,7 @@ export function DashboardView({ ds }: { ds: Dataset }) {
               title={results?.find((t) => t.id === whyTile)?.chart.title ?? "this chart"} filters={body} cross={cross ? [cross] : []}
               onClose={() => setWhyTile(null)} />)}
           {dash.spec.tiles.length === 0 && panel === "share" && <ShareDialog dashboardId={dash.id} onClose={() => setPanel(null)} />}
-          {res.isError && <p role="alert" className="text-sm text-danger">{(res.error as Error).message}</p>}
+          {res.isError && <p role="alert" className="text-sm text-danger">{friendly(res.error)}</p>}
           <p className="text-xs text-muted">Data v{ds.version} · dashboard v{dash.version} · {dash.description}</p>
         </>)}
     </section>

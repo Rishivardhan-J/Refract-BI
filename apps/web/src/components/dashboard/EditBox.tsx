@@ -2,15 +2,17 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { chooseReading, editDashboard, startAsk, streamRun, undoDashboard, type Dashboard, type Dataset } from "../../lib/api";
 import { applyEvent, type Turn } from "../../lib/store";
+import { editIdeas } from "../../lib/suggest";
 import { AnswerCard } from "../AnswerCard";
+import { friendly } from "../../lib/errors";
 
-const IDEAS = ["make chart 1 a line", "only 2025", "add average amount by region", "rename the dashboard to Weekly review"];
 
 interface Props { ds: Dataset; dash: Dashboard; onChanged: (d: Dashboard) => void }
 
 /** Chat edits ("make chart 2 a line", "only 2025"). A reply that applied a change offers Undo; "add …" starts a normal
  *  ask (with refraction and verification) whose answer can be added to this dashboard. */
 export function EditBox({ ds, dash, onChanged }: Props) {
+  const { ideas: IDEAS, add } = editIdeas(ds);
   const [text, setText] = useState("");
   const [msg, setMsg] = useState<{ text: string; kind: "ok" | "warn"; canUndo?: boolean } | null>(null);
   const [turn, setTurn] = useState<Turn | null>(null);
@@ -33,10 +35,10 @@ export function EditBox({ ds, dash, onChanged }: Props) {
     onSuccess: async (r) => {
       setText("");
       if (r.plan.kind === "patch" && r.dashboard) { onChanged(r.dashboard); setMsg({ text: r.plan.description, kind: "ok", canUndo: true }); setTurn(null); }
-      else if (r.plan.kind === "ask" && r.plan.question) { setMsg({ text: r.plan.description, kind: "ok" }); await ask(r.plan.question).catch((e: Error) => setMsg({ text: e.message, kind: "warn" })); }
+      else if (r.plan.kind === "ask" && r.plan.question) { setMsg({ text: r.plan.description, kind: "ok" }); await ask(r.plan.question).catch((e: Error) => setMsg({ text: friendly(e), kind: "warn" })); }
       else setMsg({ text: r.plan.description, kind: "warn" });
     },
-    onError: (e: Error) => setMsg({ text: e.message, kind: "warn" }),
+    onError: (e: Error) => setMsg({ text: friendly(e), kind: "warn" }),
   });
   const undo = useMutation({ mutationFn: () => undoDashboard(dash.id), onSuccess: (d) => { onChanged(d); setMsg({ text: "Undone.", kind: "ok" }); } });
 
@@ -51,7 +53,7 @@ export function EditBox({ ds, dash, onChanged }: Props) {
     <section aria-label="Edit with chat" className="space-y-2">
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim().length > 1) edit.mutate(text.trim()); }} className="flex gap-2">
         <input value={text} onChange={(e) => setText(e.target.value)} maxLength={400} aria-label="Edit this dashboard"
-          placeholder="Edit this dashboard… e.g. “make chart 2 a line”, “only 2025”, “add revenue by region”"
+          placeholder={`Edit this dashboard… e.g. “make chart 1 a line”, “add ${add}”`}
           className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm" />
         <button disabled={edit.isPending} className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-surface-2 disabled:opacity-50">
           {edit.isPending ? "…" : "Edit"}</button>

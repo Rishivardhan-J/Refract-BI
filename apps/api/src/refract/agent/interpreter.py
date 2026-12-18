@@ -12,6 +12,7 @@ from ..config import settings
 from ..data.semantic import SemanticLayer
 from ..llm import generate, llm_available, make_client, untrusted
 from ..spec import IRFilter, IRSort, QueryIR
+from .values import named_values
 
 REFRACT_THRESHOLD = 0.5  # ambiguity at/above which distinct readings are shown side by side
 MAX_CANDIDATES = 3
@@ -236,16 +237,27 @@ class RuleInterpreter:
         eff_grain = grain if any((layer.dimension(d) or None) and layer.dimension(d).kind == "temporal"  # type: ignore[union-attr]
                                  for d in dims) else None
 
+        # a value the question names ("in the West") becomes a filter, when exactly one column has that value
+        filters = [IRFilter(field=ds[0], op="eq", value=v) for v, _p, ds in named_values(question, layer) if len(ds) == 1]
+        filters = [f for i, f in enumerate(filters) if f.field not in {g.field for g in filters[:i]}]
+
+        # "... for the Enterprise segment": the column only describes the value, it is not a grouping, unless "by/per/each" says so
+        for f in filters:
+            d = layer.dimension(f.field)
+            if d and f.field in dims and not re.search(rf"\b(?:by|per|each|every)\s+{re.escape(_words(d.label).strip())}", q):
+                dims.remove(f.field)
+
         def build(metric: str) -> QueryIR:
             sort = [IRSort(by=metric, dir="desc")] if limit and dims else []
-            return QueryIR(metrics=[metric], dimensions=dims[:4], sort=sort,
+            return QueryIR(metrics=[metric], dimensions=dims[:4], sort=sort, filters=filters,
                            time_grain=eff_grain, limit=limit or 1000)  # type: ignore[arg-type]
 
         def label(metric: str) -> str:
             lm = layer.metric(metric)
             by = " by " + ", ".join((layer.dimension(d).label if layer.dimension(d) else d)  # type: ignore[union-attr]
                                     for d in dims[:4]) if dims else ""
-            return f"{lm.label if lm else metric}{by}"
+            where = "".join(f" where {f.field.replace('_', ' ')} is {f.value}" for f in filters)
+            return f"{lm.label if lm else metric}{by}{where}"
 
         alts = [Alternative(ir=build(n), label=label(n)) for _, n, _ in tied[1:MAX_CANDIDATES]]
         return Interpretation(

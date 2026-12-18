@@ -2,12 +2,14 @@ import { useMutation } from "@tanstack/react-query";
 import { setPrivacy, type Dataset } from "../lib/api";
 import { useApp } from "../lib/store";
 import { fmt } from "../lib/vega";
+import { friendly } from "../lib/errors";
 
 export function ProfileView({ ds }: { ds: Dataset }) {
   const { profile, semantic } = ds;
   const update = useApp((s) => s.updateDataset);
   const toggle = useMutation({ mutationFn: ({ column, share }: { column: string; share: boolean }) => setPrivacy(ds.id, column, share), onSuccess: update });
-  const hidden = new Set(semantic.dimensions.filter((d) => d.private).map((d) => d.name));
+  // the same rule as the server's hidden_columns: hidden if the owner said so, or it looks personal and they haven't opted in
+  const hidden = new Set(profile.columns.filter((c) => ds.privacy?.[c.name] === false || (c.pii && ds.privacy?.[c.name] !== true)).map((c) => c.name));
   const personal = profile.columns.filter((c) => c.pii || ds.privacy?.[c.name] === false);
   return (
     <section aria-label="Dataset profile" className="rounded-xl border border-border bg-surface p-4">
@@ -51,7 +53,7 @@ export function ProfileView({ ds }: { ds: Dataset }) {
                 </label>
               </li>))}
           </ul>
-          {toggle.isError && <p role="alert" className="mt-1 text-xs text-danger">{(toggle.error as Error).message}</p>}
+          {toggle.isError && <p role="alert" className="mt-1 text-xs text-danger">{friendly(toggle.error)}</p>}
         </div>)}
       <h3 className="mt-3 text-xs font-semibold text-muted">METRICS REFRACT UNDERSTANDS</h3>
       <div className="mt-1 flex flex-wrap gap-1">

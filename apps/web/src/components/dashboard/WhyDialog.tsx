@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { startTileWhy, streamRun, type CrossFilter, type FilterValues, type RunEvent, type WhyEvent } from "../../lib/api";
 import { useDialogFocus } from "../../lib/a11y";
 import { WhyView } from "../WhyView";
+import { friendly } from "../../lib/errors";
 
 type State = { status: "running"; steps: string[] } | { status: "done"; why: WhyEvent; runId: string } | { status: "message"; text: string; error: boolean };
 
@@ -22,7 +23,7 @@ export function WhyDialog({ dashId, tileId, title, filters, cross, onClose }: {
         else if (e.type === "why") setS({ status: "done", why: e.data, runId: run_id });
         else if (e.type === "clarify" || e.type === "error") setS({ status: "message", text: e.data.message, error: e.type === "error" });
       });
-    }).catch((err: Error) => live && setS({ status: "message", text: err.message, error: true }));
+    }).catch((err: Error) => live && setS({ status: "message", text: friendly(err), error: true }));
     return () => { live = false; stop(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useDialogFocus(ref, onClose);

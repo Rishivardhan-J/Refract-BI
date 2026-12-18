@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { getRecipe, redoDataset, refreshDataset, undoDataset, type Dataset, type RefreshReport } from "../lib/api";
 import { canRedo, canUndo, fileSafeName } from "../lib/clean";
 import { useApp } from "../lib/store";
+import { friendly } from "../lib/errors";
 
 const ICON = { pass: "✓", warn: "!", fail: "✗" } as const;
 
@@ -82,7 +83,7 @@ export function HistoryPanel({ ds }: { ds: Dataset }) {
         </button>
       </div>
       <p className="mt-1 text-xs text-muted">A new export of the same report replays your approved steps and checks the data still fits.</p>
-      {err && <p role="alert" className="mt-2 text-xs text-danger">{err.message}</p>}
+      {err && <p role="alert" className="mt-2 text-xs text-danger">{friendly(err)}</p>}
       {report && <Report r={report} />}
     </section>
   );

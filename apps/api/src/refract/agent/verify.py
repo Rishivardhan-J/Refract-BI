@@ -16,6 +16,7 @@ from ..data.semantic import SemanticLayer
 from ..llm import generate, make_client, untrusted
 from ..sandbox.executor import run_query
 from ..spec import QueryIR
+from .values import named_values
 
 CheckStatus = Literal["pass", "warn", "fail", "skip"]
 
@@ -160,13 +161,25 @@ def _bounds(ir: QueryIR, layer: SemanticLayer, profile: DatasetProfile, columns:
     return Check(name="bounds", status="pass", detail="Values are within what the data allows.")
 
 
+def _named_value(question: str, ir: QueryIR, layer: SemanticLayer) -> Check:
+    """The question names a category value ("West") but the answer neither filters on it nor groups by its column: the
+    answer probably ignored a condition the user asked for. A caveat, never a failure (the user may mean something else)."""
+    used = {f.field for f in ir.filters} | set(ir.dimensions)
+    missed = [v for v, _p, dims in named_values(question, layer) if not used.intersection(dims)]
+    if missed:
+        names = ", ".join(f"\u2018{v}\u2019" for v in missed[:2])
+        return Check(name="named_value", status="warn",
+                     detail=f"The question mentions {names}, but this answer isn't filtered to it.")
+    return Check(name="named_value", status="pass", detail="Every value named in the question is applied.")
+
+
 def verify(*, question: str, ir: QueryIR | None, layer: SemanticLayer, profile: DatasetProfile, path: Path,
            columns: list[str], rows: list[list[Any]], truncated: bool, explanation: Sequence[str] = (),
            judge: Judge | None = None, hidden: Sequence[str] = ()) -> Verdict:
     """`ir=None` means custom SQL: only generic checks apply and the best outcome is 'caveat'."""
     checks = [_empty(ir, layer, columns, rows)]
     if ir is not None:
-        checks += [_all_null(columns, rows, ir.metrics), _truncation(ir, rows, truncated)]
+        checks += [_all_null(columns, rows, ir.metrics), _truncation(ir, rows, truncated), _named_value(question, ir, layer)]
         complete = not truncated and len(rows) < ir.limit
         checks += [_reconcile(ir, layer, path, columns, rows, complete), _bounds(ir, layer, profile, columns, rows)]
     else:

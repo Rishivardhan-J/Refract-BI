@@ -1,4 +1,5 @@
 import { getToken, sessionExpired } from "./auth";
+import { ApiError, friendlyMessage } from "./errors";
 import { streamSSE } from "./sse";
 import type { QueryIR } from "./spec";
 
@@ -7,7 +8,9 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   const t = await getToken();
   const headers = new Headers(init.headers);
   if (t) headers.set("Authorization", `Bearer ${t}`);
-  const r = await window.fetch(input, { ...init, headers });
+  let r: Response;
+  try { r = await window.fetch(input, { ...init, headers }); }
+  catch { throw new ApiError("network", 0); }  // fetch itself failed: the server is unreachable
   if (r.status === 401 && t) sessionExpired();
   return r;
 }
@@ -91,7 +94,7 @@ export type RunEvent =
   | { type: "step"; data: StepEvent }
   | { type: "answer"; data: Answer }
   | { type: "why"; data: WhyEvent }
-  | { type: "clarify"; data: { message: string } }
+  | { type: "clarify"; data: { message: string; metrics?: { name: string; label: string }[] } }
   | { type: "refract"; data: Refraction }
   | { type: "error"; data: { message: string } };
 
@@ -103,12 +106,15 @@ async function json<T>(r: Response): Promise<T> {
       if (typeof b.detail === "string") msg = b.detail;
       else if (Array.isArray(b.detail)) msg = b.detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join("; ") || msg;
     } catch { /* keep status */ }
-    throw new Error(msg);
+    const ra = Number(r.headers.get("Retry-After"));
+    throw new ApiError(msg, r.status, ra > 0 ? ra : undefined);
   }
   return r.json();
 }
 
 export const getHealth = () => apiFetch("/api/health").then((r) => json<{ status: string; version: string; llm: boolean; auth: "dev" | "jwks" | "secret" }>(r));
+export interface SampleInfo { name: string; title: string; description: string; best_for: string }
+export const listSamples = () => apiFetch("/api/samples").then((r) => json<SampleInfo[]>(r));
 export const listDatasets = () => apiFetch("/api/datasets").then((r) => json<DatasetSummary[]>(r));
 export const getDataset = (id: string) => apiFetch(`/api/datasets/${id}`).then((r) => json<Dataset>(r));
 export const loadSample = (name: string) => apiFetch(`/api/datasets/sample/${name}`, { method: "POST" }).then((r) => json<Dataset>(r));
@@ -144,7 +150,7 @@ export function streamRun(runId: string, onEvent: (e: RunEvent) => void): () => 
       onEvent({ type: m.event, data: JSON.parse(m.data) } as RunEvent);
       return terminal.has(m.event);
     },
-    onError: (message) => onEvent({ type: "error", data: { message } }),
+    onError: (message) => onEvent({ type: "error", data: { message: friendlyMessage(message) } }),
   });
   return () => ctrl.abort();
 }

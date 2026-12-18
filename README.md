@@ -2,7 +2,7 @@
 
 *One question in. Every view out.* — an AI-native BI tool: upload a CSV, ask in plain language, get verified charts and dashboards.
 
-Status: **P0 Foundations**, **P1 Ask**, **P2 Refraction + verification**, **P3 Cleaning recipes**, **P4 Dashboards** and **P5 Why? + suggestions + feedback** complete (see `docs/PLAN_v2.md` for the roadmap; v1 plan PDF is the original).
+Status: **P0 Foundations** through **P7a UI/UX polish** complete (P6 hardening; P7b go-live is next) (see `docs/PLAN_v2.md` for the roadmap; v1 plan PDF is the original).
 
 ## Layout
 
@@ -213,7 +213,15 @@ cannot), so trust keyword-mode badges less. Why? compares calendar periods only 
 explains the latest period from the button, and only recognises "why" phrasings like *why did…*, *what drove…*, *explain…*.
 Cost figures use configurable price estimates, not your provider's invoice.
 
-## Next (P7)
+## First run (P7a)
+
+With no data loaded the app opens on a short welcome: what Refract does, five **sample datasets** (retail with a planted "why" story, sales, logistics, a messy export for the
+Clean tab, and a SaaS list with names/emails/phones that shows the personal-data panel) and a **60-second tour** that works offline in keyword mode. A one-line "next step"
+strip guides ask -> pin -> dashboard and can be dismissed. Failures are explained in plain words (rate limits, bad files, an API that is down, a spent AI budget). In keyword
+mode a value named in the question ("total amount in the West") becomes a filter, and an answer that ignored a named value is badged *Caveat*. "Filter by value" on a dashboard
+tile is the keyboard route to cross-filtering.
+
+## Next (P7b)
 
 Launch: production deploy (always-on API, Postgres, object storage, hosted web), README architecture diagram and eval table,
-a short demo video, and two preloaded datasets. See `docs/ROADMAP.md`.
+a short demo video. See `docs/ROADMAP.md`.

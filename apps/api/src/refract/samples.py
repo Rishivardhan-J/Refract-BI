@@ -122,4 +122,57 @@ def retail() -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-SAMPLES = {"sales": sales, "logistics": logistics, "messy_sales": messy_sales, "retail": retail}
+def subscriptions() -> pl.DataFrame:
+    """A SaaS customer list with personal-looking columns (name, email, phone) so the Personal-data panel has something to
+    show. Planted story: churn in Germany jumps in the last complete month (November 2025); December 2025 is partial."""
+    rng = random.Random(515)
+    firsts = ["Ava", "Liam", "Noah", "Mia", "Zoe", "Ethan", "Ivy", "Leo", "Maya", "Omar", "Priya", "Sven", "Lena", "Hugo",
+              "Aiko", "Diego", "Nora", "Ravi", "Tess", "Yara"]
+    lasts = ["Nguyen", "Garcia", "Muller", "Smith", "Khan", "Rossi", "Silva", "Kim", "Novak", "Haddad", "Larsen", "Costa",
+             "Ito", "Brown", "Patel", "Weber"]
+    countries, c_w = ["United States", "Germany", "United Kingdom", "India", "Brazil"], [0.34, 0.2, 0.18, 0.16, 0.12]
+    plans = {"Starter": (19, 1), "Pro": (79, 5), "Business": (249, 20)}
+    start, end = date(2024, 1, 1), date(2025, 12, 12)
+    span = (end - start).days + 1
+    rows = []
+    for i in range(3000):
+        f, l = rng.choice(firsts), rng.choice(lasts)
+        plan = rng.choices(list(plans), [0.5, 0.35, 0.15])[0]
+        price, seats = plans[plan]
+        signup = start + timedelta(days=rng.randrange(span))
+        country = rng.choices(countries, c_w)[0]
+        billing = rng.choices(["Monthly", "Annual"], [0.65, 0.35])[0]
+        status = "Active"
+        if (end - signup).days < 14:
+            status = "Trial"
+        elif rng.random() < 0.18:
+            status = "Churned"
+        rows.append({
+            "account_id": 1000 + i, "customer_name": f"{f} {l}", "contact_email": f"{f}.{l}{i}@example.com".lower(),
+            "phone": f"+1-555-{rng.randint(100, 999)}-{rng.randint(1000, 9999)}", "signup_date": signup,
+            "plan": plan, "billing": billing, "country": country, "mrr": round(price * rng.uniform(0.9, 1.1), 2),
+            "seats": max(1, seats + rng.randint(-1, 3)), "status": status,
+        })
+    # planted: German accounts that signed up in Nov 2025 mostly churn
+    for r in rows:
+        if r["country"] == "Germany" and (r["signup_date"].year, r["signup_date"].month) == (2025, 11) and r["status"] == "Active" and rng.random() < 0.7:
+            r["status"] = "Churned"
+    rows.sort(key=lambda r: r["signup_date"])
+    return pl.DataFrame(rows)
+
+
+SAMPLES = {"sales": sales, "logistics": logistics, "retail": retail, "messy_sales": messy_sales, "subscriptions": subscriptions}
+
+# What the first screen shows for each sample. `best_for` is one line on what to try.
+SAMPLE_INFO: dict[str, dict[str, str]] = {
+    "retail": {"title": "Retail orders", "description": "Two years of orders across regions, channels and customer segments.",
+               "best_for": "Ask \u201cWhy did total amount drop?\u201d: a planted story is waiting."},
+    "sales": {"title": "Sales", "description": "Simple order lines by region and product.",
+              "best_for": "Your first questions, charts and a dashboard."},
+    "logistics": {"title": "Logistics", "description": "Shipments with carriers, delays, weight and cost.",
+                  "best_for": "Averages, delays by carrier, and an ambiguous question to see Refract ask back."},
+    "messy_sales": {"title": "Messy sales export", "description": "A real-world style export: text dates and amounts, "
+                    "inconsistent spellings, duplicates and gaps.", "best_for": "The Clean tab: review fixes, then ask."},
+    "subscriptions": {"title": "SaaS subscriptions", "description": "Customer accounts with plans, MRR and status, including "
+                      "names, emails and phone numbers.", "best_for": "See how personal data is flagged and kept from the AI."},
+}

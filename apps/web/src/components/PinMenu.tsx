@@ -4,6 +4,7 @@ import { createDashboard, listDashboards, type Answer } from "../lib/api";
 import { pinOp, tileFromAnswer } from "../lib/dash";
 import { useApp } from "../lib/store";
 import { usePatch } from "../lib/useDash";
+import { friendly } from "../lib/errors";
 
 /** "Pin" on an answer: choose a dashboard (or make one) and the answer becomes a tile that holds its query IR. */
 export function PinMenu({ answer, fixedDashboard }: { answer: Answer; fixedDashboard?: string }) {
@@ -79,7 +80,7 @@ export function PinMenu({ answer, fixedDashboard }: { answer: Answer; fixedDashb
               className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 text-sm" />
             <button disabled={pin.isPending} className="rounded bg-accent px-2 py-1 text-xs font-medium text-accent-fg disabled:opacity-50">New</button>
           </form>
-          {pin.isError && <p role="alert" className="mt-1 px-1 text-xs text-danger">{(pin.error as Error).message}</p>}
+          {pin.isError && <p role="alert" className="mt-1 px-1 text-xs text-danger">{friendly(pin.error)}</p>}
         </div>
       )}
     </span>

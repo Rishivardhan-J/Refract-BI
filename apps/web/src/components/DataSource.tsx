@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { deleteDataset, getDataset, listDatasets, loadSample, uploadDataset } from "../lib/api";
 import { useApp } from "../lib/store";
+import { ApiError, friendly } from "../lib/errors";
+import { FALLBACK_SAMPLES } from "../lib/samples";
 
 export function DataSource() {
   const qc = useQueryClient();
@@ -14,7 +16,17 @@ export function DataSource() {
     setDataset(d);
     qc.invalidateQueries({ queryKey: ["datasets"] });
   };
+  const [over, setOver] = useState(false);
+  const [localErr, setLocalErr] = useState<string | null>(null);
   const upload = useMutation({ mutationFn: uploadDataset, onSuccess: onDone });
+  /** Obvious problems are caught here, before a 50 MB upload that would only be refused. */
+  const send = (f: File) => {
+    setLocalErr(null);
+    if (!/\.(csv|tsv|txt|xlsx|xls)$/i.test(f.name)) return setLocalErr(friendly(new ApiError("unsupported file type", 400)));
+    if (f.size === 0) return setLocalErr(friendly(new ApiError("file is empty", 400)));
+    if (f.size > 50 * 1024 * 1024) return setLocalErr(friendly(new ApiError("file exceeds limit", 413)));
+    upload.mutate(f);
+  };
   const sample = useMutation({ mutationFn: loadSample, onSuccess: onDone });
   const open = useMutation({ mutationFn: getDataset, onSuccess: (d) => setDataset(d) });
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -28,32 +40,37 @@ export function DataSource() {
   });
   const busy = upload.isPending || sample.isPending;
   const err = (upload.error ?? sample.error ?? open.error ?? remove.error) as Error | null;
+  const message = localErr ?? (err ? friendly(err) : null);
 
   return (
     <section aria-label="Data source" className="rounded-xl border border-border bg-surface p-4">
       <h2 className="mb-3 text-sm font-semibold text-muted">DATA</h2>
       <div
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) upload.mutate(f); }}
-        className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border p-4 text-center"
+        onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) send(f); }}
+        className={`flex flex-col items-center gap-2 rounded-lg border border-dashed p-4 text-center ${over ? "border-accent bg-surface-2" : "border-border"}`}
       >
-        <p className="text-sm">Drop a CSV or Excel file</p>
+        <p className="text-sm">Drop a CSV or Excel file here</p>
+        <p className="-mt-1 text-xs text-muted">.csv, .tsv or .xlsx, up to 50 MB</p>
         <input ref={input} type="file" accept=".csv,.tsv,.xlsx,.xls" className="sr-only" aria-label="Upload file"
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
-        <div className="flex flex-wrap justify-center gap-2">
-          <button disabled={busy} onClick={() => input.current?.click()}
-            className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium whitespace-nowrap text-accent-fg disabled:opacity-50">
-            {upload.isPending ? "Profiling…" : "Choose file"}
-          </button>
-          {["sales", "logistics", "retail", "messy_sales"].map((name) => (
-            <button key={name} disabled={busy} onClick={() => sample.mutate(name)}
-              className="rounded-md border border-border px-3 py-1.5 text-sm capitalize whitespace-nowrap hover:bg-surface-2 disabled:opacity-50">
-              {sample.isPending && sample.variables === name ? "Loading…" : `Sample: ${name.replace("_", " ")}`}
-            </button>
-          ))}
-        </div>
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) send(f); e.target.value = ""; }} />
+        <button disabled={busy} onClick={() => input.current?.click()}
+          className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium whitespace-nowrap text-accent-fg disabled:opacity-50">
+          {upload.isPending ? "Profiling…" : "Choose file"}
+        </button>
+        {current && (
+          <div className="mt-1 w-full border-t border-border pt-2">
+            <p className="text-xs text-muted">Or try a sample</p>
+            <div className="mt-1.5 flex flex-wrap justify-center gap-1.5">
+              {FALLBACK_SAMPLES.map(({ name, title }) => (
+                <button key={name} disabled={busy} onClick={() => sample.mutate(name)}
+                  className="rounded-md border border-border px-2 py-1 text-xs whitespace-nowrap hover:bg-surface-2 disabled:opacity-50">
+                  {sample.isPending && sample.variables === name ? "Loading…" : title}</button>
+              ))}
+            </div>
+          </div>)}
       </div>
-      {err && <p role="alert" className="mt-2 text-sm text-danger">{err.message}</p>}
+      {message && <p role="alert" className="mt-2 text-sm text-danger">{message}</p>}
       {list.data && list.data.length > 0 && (
         <ul className="mt-3 space-y-1">
           {list.data.slice(0, 6).map((d) => (

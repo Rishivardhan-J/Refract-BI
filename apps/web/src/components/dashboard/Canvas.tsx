@@ -7,9 +7,9 @@ import { crossField, csvOf, download, downloadText, fileSafe, type GridItem, typ
 import type { DashboardSpec, TileSpec } from "../../lib/spec";
 import { ChartBody, DataTable } from "../ChartBody";
 import { Popover } from "../Popover";
+import { VerificationBadge } from "../VerificationBadge";
 
 const ROW = 56, MARGIN = 10;
-const BADGE = { verified: ["Verified", "text-accent"], caveat: ["Caveat", "text-danger"], unverified: ["Unverified", "text-danger"] } as const;
 
 interface Props {
   spec: DashboardSpec;
@@ -130,9 +130,24 @@ function TileCard({ tile, index, res, loading, kinds, editable, cross, selected,
               pickField={pick} onPick={(f, val) => onCross(tile.id, f, val)} onView={onView} />)}
       </div>
       <footer className="flex flex-wrap items-center gap-x-3 border-t border-border px-3 py-1 text-xs text-muted">
-        {v && <span className={BADGE[v.status][1]} title={v.reason}>{v.status === "verified" ? "✓ " : ""}{BADGE[v.status][0]}</span>}
+        {v && <VerificationBadge status={v.status} reason={v.reason} />}
         {res && !res.error && <span>{rows.length} row{rows.length === 1 ? "" : "s"}{res.truncated ? " (first rows only)" : ""}</span>}
-        {pick && rows.length > 0 && !asTable && <span>Click a bar to filter the others</span>}
+        {pick && rows.length > 0 && !asTable && (
+          <>
+            <span>Click a mark to filter the others</span>
+            <Popover bare ariaLabel={`Filter by value: ${title}`} title="Filter the other charts by a value from this chart"
+              className="rounded px-1 text-xs underline hover:text-fg" label="Filter by value">
+              {(close) => (
+                <div className="flex max-h-56 flex-col overflow-auto text-sm">
+                  {[...new Set(rows.map((r) => r[columns.indexOf(pick)]))].filter((v) => v != null).slice(0, 30).map((v) => {
+                    const on = isSource && cross?.values[0] === v;
+                    return (
+                      <button key={String(v)} aria-pressed={on} onClick={() => { onCross(tile.id, pick, v as string | number | boolean); close(); }}
+                        className={`rounded px-2 py-1 text-left hover:bg-surface-2 ${on ? "font-semibold text-accent" : ""}`}>{String(v)}</button>);
+                  })}
+                </div>)}
+            </Popover>
+          </>)}
         {res?.notes?.map((n) => <span key={n}>{n}</span>)}
       </footer>
     </article>
