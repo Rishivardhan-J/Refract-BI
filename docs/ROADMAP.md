@@ -1,12 +1,12 @@
 # Refract BI — Roadmap and Status
 
 Reference file for the remaining phases. Strategy and rationale live in `docs/PLAN_v2.md`; the original plan is the PDF
-in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-18 (after P7a; P7a is committed locally, CI not yet run).
+in the repo root. **This file is the source of truth for status.** Last updated: 2026-12-18 (after P7a; P7a is commit `76ff125`, pushed to `main`).
 
 ---
 
 ## 0. Start here (for a new chat)
-- **Where we are:** P0-P7a done on `main` (P7a: commit it, then check the first CI run). **Next: P7b Go live** (real database, Supabase auth, hosting, demo
+- **Where we are:** P0-P7a done on `main` (P7a is `76ff125`; check its first CI run with `gh run list`: new e2e specs, the `/api/samples` route, Postgres run of `test_p7a.py`). **Next: P7b Go live** (real database, Supabase auth, hosting, demo
   video, README architecture), still parked behind the owner-only items below. This file is the source of truth for status; `docs/PLAN_v2.md` has
   strategy; `docs/SECURITY.md` is the security/privacy reference; `README.md` is the user-facing description.
 - **First moves in a new session:** read sections 1, 3 (P7b), 6 and the P7a results; run the checks in section 2; check the latest
